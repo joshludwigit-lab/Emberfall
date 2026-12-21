@@ -1,0 +1,154 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#1a1624" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Emberfall" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="icon.svg" />
+  <link rel="apple-touch-icon" href="icon.svg" />
+  <title>Emberfall: Free-for-All Dungeon Race</title>
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+  <!-- ==================== TITLE SCREEN ==================== -->
+  <section id="screen-title" class="screen">
+    <div class="ember-field" id="ember-field"></div>
+    <div class="title-card">
+      <div class="title-crest">🧙🔥</div>
+      <h1>EMBERFALL</h1>
+      <div class="title-sub">Free-for-All Dungeon Race</div>
+      <p class="title-desc">
+        Every hero fights for themselves on one open battlefield! Roll <strong>2d6</strong> to move,
+        hunt <span style="color:#4ade80;font-weight:700;">Green</span>, <span style="color:#60a5fa;font-weight:700;">Blue</span>, and <span style="color:#c084fc;font-weight:700;">Purple</span> monsters for random loot &amp; gold,
+        trade in the four <strong>3×3 Corner Safe-Zone Shops</strong>, battle rivals outside the safe zones, and be the first to slay <strong>Malakor the Evil Wizard</strong>!
+      </p>
+      <div class="title-actions">
+        <button id="btn-title-quick" class="btn btn-primary btn-lg">⚔ Quick Start (5-Player FFA)</button>
+        <button id="btn-title-create" class="btn btn-lg">✦ Customize Players (1–5)</button>
+        <button id="btn-title-online" class="btn btn-lg" style="border-color:rgba(96,165,250,0.55); background:rgba(37,99,235,0.22); color:#dbeafe;">🌐 Online Room (Phones / Devices)</button>
+        <div class="title-row">
+          <button id="btn-title-load" class="btn">📜 Load Save</button>
+          <button id="btn-title-import" class="btn">⇪ Import JSON</button>
+          <button id="btn-title-help" class="btn">? Rules &amp; Controls</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ==================== PLAYER CREATOR ==================== -->
+  <section id="screen-create" class="screen hidden">
+    <div class="creator-header">
+      <div>
+        <h2>Create Competitors</h2>
+        <div style="color:var(--text-muted); font-size:12px;">Free-for-All pass-and-play — Each player builds their own hero, owns their own gold &amp; loot, and races to defeat the Evil Wizard!</div>
+      </div>
+      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+        <button id="btn-create-preset" class="btn">Load 5 Preset Heroes</button>
+        <button id="btn-create-back" class="btn">← Title</button>
+        <button id="btn-create-begin" class="btn btn-primary">Enter the Arena →</button>
+      </div>
+    </div>
+    <div class="creator-body">
+      <div class="panel" id="creator-roster"></div>
+      <div class="panel" id="creator-editor"></div>
+      <div class="panel" id="creator-preview"></div>
+    </div>
+  </section>
+
+  <!-- ==================== PLAY SCREEN ==================== -->
+  <section id="screen-play" class="screen hidden">
+    <header class="top-bar">
+      <div class="floor-badge">
+        <span class="fb-title" style="color:#fca5a5;" id="hud-boss-text">🧙 Malakor: 160/160</span>
+        <span class="fb-meta">
+          <span id="hud-round">Rnd 1</span>
+          <span>•</span>
+          <span style="color:#4ade80;">● Low</span>
+          <span style="color:#60a5fa;">● Mid</span>
+          <span style="color:#c084fc;">● High</span>
+        </span>
+      </div>
+      <div class="init-strip" id="init-strip"></div>
+      <div class="top-controls">
+        <button id="btn-save" class="btn btn-sm" title="Save / Load Game">💾 Save</button>
+        <button id="btn-dice-mode" class="btn btn-sm" title="Toggle Animated Dice">🎲 Anim</button>
+        <button id="btn-mute" class="btn btn-sm" title="Toggle Sound">🔊</button>
+        <button id="btn-help" class="btn btn-sm" title="Rules & Shortcuts">?</button>
+        <button id="btn-drawer-toggle" class="btn btn-sm" title="Toggle Side Panel">◧</button>
+      </div>
+    </header>
+
+    <main class="play-main">
+      <div class="canvas-wrap">
+        <canvas id="game-canvas"></canvas>
+        <div id="hover-chip" class="hover-chip hidden"></div>
+        <div class="map-tools">
+          <button id="btn-recenter" class="btn btn-sm" title="Center on active unit (R)">◎</button>
+          <button id="btn-fit" class="btn btn-sm" title="Fit entire arena">⤢</button>
+        </div>
+        <div id="pass-banner" class="pass-banner hidden">
+          <div class="pb-kicker">Pass the Controls To</div>
+          <div class="pb-name" id="pass-banner-name">Hero</div>
+        </div>
+      </div>
+
+      <aside id="side-drawer" class="side-drawer">
+        <div class="drawer-tabs">
+          <button class="drawer-tab active" data-tab="sheet">Sheet</button>
+          <button class="drawer-tab" data-tab="bag">Gear &amp; Bag</button>
+          <button class="drawer-tab" data-tab="log">Log</button>
+        </div>
+        <div id="drawer-body" class="drawer-body"></div>
+      </aside>
+    </main>
+
+    <footer class="action-bar">
+      <div id="action-popover" class="action-popover hidden"></div>
+      <div class="active-hero-summary" id="active-hero-summary"></div>
+      <div class="action-buttons" id="action-buttons"></div>
+    </footer>
+  </section>
+
+  <!-- ==================== VICTORY SCREEN ==================== -->
+  <section id="screen-end" class="screen hidden" style="align-items:center; justify-content:center; background:radial-gradient(circle, #351f18 0%, #09070d 75%);">
+    <div class="title-card" id="end-card" style="max-width:680px; width:94vw;"></div>
+  </section>
+
+  <!-- ==================== DICE ROLL TOAST ==================== -->
+  <div id="dice-toast" class="dice-toast hidden">
+    <div class="die-face" id="dice-face">20</div>
+    <div>
+      <div id="dice-title" style="font-weight:700; color:var(--gold-bright); font-size:13px;">Roll</div>
+      <div id="dice-detail" style="color:var(--text-muted); font-size:11.5px; font-family:Consolas, monospace;">d20 + 5</div>
+    </div>
+  </div>
+
+  <!-- ==================== DUEL ARENA OVERLAY ==================== -->
+  <div id="duel-overlay" class="duel-backdrop hidden"></div>
+
+  <!-- ==================== MODAL ROOT ==================== -->
+  <div id="modal-root" class="modal-backdrop hidden">
+    <div class="modal-card" id="modal-card" style="width:min(640px, 95vw);"></div>
+  </div>
+
+  <input type="file" id="import-file-input" accept=".json,application/json" class="hidden" />
+
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+  <script src="js/data/rules.js"></script>
+  <script src="js/data/campaigns.js"></script>
+  <script src="js/core/dice.js"></script>
+  <script src="js/core/state.js"></script>
+  <script src="js/core/rulesEngine.js"></script>
+  <script src="js/core/ai.js"></script>
+  <script src="js/core/peerSync.js"></script>
+  <script src="js/ui/audio.js"></script>
+  <script src="js/ui/renderer.js"></script>
+  <script src="js/ui/uiController.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>

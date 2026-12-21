@@ -1,0 +1,353 @@
+(function () {
+  window.Emberfall = window.Emberfall || {};
+
+  const PEER_PREFIX = 'emberfall-';
+  const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+  let peer = null;
+  let mode = null; // null | 'host' | 'guest'
+  let roomCode = null;
+  let hostConn = null; // guest -> host
+  let guestConns = new Map(); // host: peerId -> DataConnection
+  let lobbyPlayers = []; // [{ peerId, heroUid, name, race, classId, color, isHost }]
+  let localHeroUid = null;
+  let seq = 0;
+  let matchStarted = false;
+  let listeners = [];
+
+  function emit(type, payload) {
+    listeners.forEach((fn) => {
+      try { fn(type, payload); } catch (e) { console.error('[PeerSync listener]', e); }
+    });
+  }
+
+  function on(fn) {
+    listeners.push(fn);
+    return () => { listeners = listeners.filter((f) => f !== fn); };
+  }
+
+  function generateCode() {
+    let out = '';
+    for (let i = 0; i < 4; i++) out += CODE_CHARS[Math.floor(Math.random() * CODE_CHARS.length)];
+    return out;
+  }
+
+  function isAvailable() {
+    return typeof window.Peer === 'function';
+  }
+
+  function isActive() {
+    return mode !== null && peer !== null;
+  }
+
+  function isHost() {
+    return mode === 'host';
+  }
+
+  function getInfo() {
+    return {
+      active: isActive(),
+      mode,
+      isHost: isHost(),
+      roomCode,
+      localHeroUid,
+      matchStarted,
+      lobbyPlayers: lobbyPlayers.slice(),
+      peerCount: isHost() ? guestConns.size + 1 : (hostConn && hostConn.open ? lobbyPlayers.length || 2 : 0),
+    };
+  }
+
+  function setLocalHeroUid(uid) {
+    localHeroUid = uid;
+  }
+
+  function getInviteUrl() {
+    if (!roomCode) return '';
+    try {
+      const u = new URL(window.location.href);
+      u.searchParams.set('room', roomCode);
+      return u.toString();
+    } catch {
+      return `${window.location.pathname}?room=${roomCode}`;
+    }
+  }
+
+  function sendTo(conn, msg) {
+    if (conn && conn.open) {
+      try { conn.send(msg); } catch (e) { console.warn('[PeerSync send]', e); }
+    }
+  }
+
+  function broadcastAll(msg, excludePeerId = null) {
+    if (isHost()) {
+      for (const [pid, conn] of guestConns.entries()) {
+        if (pid !== excludePeerId) sendTo(conn, msg);
+      }
+    } else if (hostConn) {
+      sendTo(hostConn, msg);
+    }
+  }
+
+  function broadcastLobby() {
+    if (!isHost()) return;
+    const msg = { type: 'lobby_update', roomCode, players: lobbyPlayers };
+    broadcastAll(msg);
+    emit('lobby_update', { roomCode, players: lobbyPlayers.slice() });
+  }
+
+  function handleMessage(senderPeerId, msg) {
+    if (!msg || !msg.type) return;
+
+    if (isHost()) {
+      if (msg.type === 'join_req') {
+        if (matchStarted) {
+          sendTo(guestConns.get(senderPeerId), { type: 'error', message: 'This match has already started.' });
+          return;
+        }
+        if (lobbyPlayers.length >= 5) {
+          sendTo(guestConns.get(senderPeerId), { type: 'error', message: 'Room is full (5/5 players).' });
+          return;
+        }
+        const existing = lobbyPlayers.find((p) => p.peerId === senderPeerId);
+        const hero = msg.hero || {};
+        if (existing) {
+          Object.assign(existing, { name: hero.name, race: hero.race, classId: hero.classId, color: hero.color });
+        } else {
+          lobbyPlayers.push({
+            peerId: senderPeerId,
+            heroUid: null,
+            name: String(hero.name || `Player ${lobbyPlayers.length + 1}`).slice(0, 18),
+            race: hero.race || 'human',
+            classId: hero.classId || 'fighter',
+            color: hero.color || '#60a5fa',
+            isHost: false,
+          });
+        }
+        broadcastLobby();
+      } else if (msg.type === 'update_hero') {
+        const p = lobbyPlayers.find((x) => x.peerId === senderPeerId);
+        if (p && !matchStarted && msg.hero) {
+          p.name = String(msg.hero.name || p.name).slice(0, 18);
+          p.race = msg.hero.race || p.race;
+          p.classId = msg.hero.classId || p.classId;
+          p.color = msg.hero.color || p.color;
+          broadcastLobby();
+        }
+      } else if (msg.type === 'state_sync') {
+        if (typeof msg.seq === 'number' && msg.seq <= seq) return;
+        seq = msg.seq || (seq + 1);
+        // Relay authoritative state to all OTHER guests
+        broadcastAll({ type: 'state_sync', seq, state: msg.state, duel: msg.duel || null, fromPeerId: senderPeerId }, senderPeerId);
+        emit('state_sync', { seq, state: msg.state, duel: msg.duel || null });
+      }
+      return;
+    }
+
+    // Guest message handling
+    if (msg.type === 'error') {
+      emit('error', { message: msg.message || 'Connection error.' });
+    } else if (msg.type === 'lobby_update') {
+      roomCode = msg.roomCode || roomCode;
+      lobbyPlayers = Array.isArray(msg.players) ? msg.players : [];
+      emit('lobby_update', { roomCode, players: lobbyPlayers.slice() });
+    } else if (msg.type === 'game_start') {
+      matchStarted = true;
+      seq = msg.seq || 1;
+      lobbyPlayers = Array.isArray(msg.players) ? msg.players : lobbyPlayers;
+      const mine = lobbyPlayers.find((p) => p.peerId === peer.id);
+      if (mine && mine.heroUid) localHeroUid = mine.heroUid;
+      emit('game_start', { seq, state: msg.state, players: lobbyPlayers.slice(), localHeroUid });
+    } else if (msg.type === 'state_sync') {
+      if (typeof msg.seq === 'number' && msg.seq <= seq) return;
+      seq = msg.seq || (seq + 1);
+      emit('state_sync', { seq, state: msg.state, duel: msg.duel || null });
+    }
+  }
+
+  function hostRoom(heroDraft) {
+    return new Promise((resolve, reject) => {
+      if (!isAvailable()) {
+        reject(new Error('Online library (PeerJS) did not load. Check your internet connection.'));
+        return;
+      }
+      leaveRoom();
+      const code = generateCode();
+      mode = 'host';
+      roomCode = code;
+      matchStarted = false;
+      seq = 0;
+
+      const p = new window.Peer(`${PEER_PREFIX}${code}`);
+      peer = p;
+      let settled = false;
+
+      p.on('open', (id) => {
+        settled = true;
+        lobbyPlayers = [{
+          peerId: id,
+          heroUid: null,
+          name: String(heroDraft.name || 'Host').slice(0, 18),
+          race: heroDraft.race || 'human',
+          classId: heroDraft.classId || 'fighter',
+          color: heroDraft.color || '#f97316',
+          isHost: true,
+        }];
+        emit('lobby_update', { roomCode: code, players: lobbyPlayers.slice() });
+        resolve({ roomCode: code, peerId: id });
+      });
+
+      p.on('connection', (conn) => {
+        guestConns.set(conn.peer, conn);
+        conn.on('data', (data) => handleMessage(conn.peer, data));
+        conn.on('close', () => {
+          guestConns.delete(conn.peer);
+          if (!matchStarted) {
+            lobbyPlayers = lobbyPlayers.filter((x) => x.peerId !== conn.peer);
+            broadcastLobby();
+          } else {
+            emit('peer_left', { peerId: conn.peer });
+          }
+        });
+        conn.on('error', () => {});
+      });
+
+      p.on('error', (err) => {
+        if (!settled) {
+          settled = true;
+          leaveRoom();
+          reject(new Error(err?.message || 'Could not create online room. Try again.'));
+        } else {
+          emit('error', { message: err?.message || 'Network error.' });
+        }
+      });
+    });
+  }
+
+  function joinRoom(codeRaw, heroDraft) {
+    return new Promise((resolve, reject) => {
+      if (!isAvailable()) {
+        reject(new Error('Online library (PeerJS) did not load. Check your internet connection.'));
+        return;
+      }
+      const code = String(codeRaw || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+      if (code.length !== 4) {
+        reject(new Error('Enter a valid 4-character Room Code.'));
+        return;
+      }
+      leaveRoom();
+      mode = 'guest';
+      roomCode = code;
+      matchStarted = false;
+      seq = 0;
+
+      const p = new window.Peer();
+      peer = p;
+      let settled = false;
+
+      p.on('open', () => {
+        const conn = p.connect(`${PEER_PREFIX}${code}`, { reliable: true });
+        hostConn = conn;
+        const timeout = setTimeout(() => {
+          if (!settled) {
+            settled = true;
+            leaveRoom();
+            reject(new Error(`Could not find room "${code}". Check the code and make sure the host is still open.`));
+          }
+        }, 12000);
+
+        conn.on('open', () => {
+          clearTimeout(timeout);
+          settled = true;
+          sendTo(conn, { type: 'join_req', hero: heroDraft });
+          resolve({ roomCode: code, peerId: p.id });
+        });
+        conn.on('data', (data) => handleMessage(conn.peer, data));
+        conn.on('close', () => {
+          emit('disconnected', { message: 'Disconnected from host.' });
+        });
+        conn.on('error', (err) => {
+          clearTimeout(timeout);
+          if (!settled) {
+            settled = true;
+            leaveRoom();
+            reject(new Error(err?.message || 'Failed to connect to room.'));
+          }
+        });
+      });
+
+      p.on('error', (err) => {
+        if (!settled) {
+          settled = true;
+          leaveRoom();
+          reject(new Error(err?.type === 'peer-unavailable' ? `Room "${code}" not found. Double-check the code!` : (err?.message || 'Connection failed.')));
+        } else {
+          emit('error', { message: err?.message || 'Network error.' });
+        }
+      });
+    });
+  }
+
+  function updateLocalHeroDraft(heroDraft) {
+    if (!isActive() || matchStarted) return;
+    if (isHost()) {
+      const me = lobbyPlayers.find((p) => p.isHost);
+      if (me) {
+        me.name = String(heroDraft.name || me.name).slice(0, 18);
+        me.race = heroDraft.race || me.race;
+        me.classId = heroDraft.classId || me.classId;
+        me.color = heroDraft.color || me.color;
+        broadcastLobby();
+      }
+    } else if (hostConn) {
+      sendTo(hostConn, { type: 'update_hero', hero: heroDraft });
+    }
+  }
+
+  function startOnlineMatch(stateSnapshot, playerMappings) {
+    if (!isHost()) return;
+    matchStarted = true;
+    seq = 1;
+    playerMappings.forEach((m) => {
+      const lp = lobbyPlayers.find((p) => p.peerId === m.peerId);
+      if (lp) lp.heroUid = m.heroUid;
+    });
+    const me = lobbyPlayers.find((p) => p.isHost);
+    if (me) localHeroUid = me.heroUid;
+    broadcastAll({ type: 'game_start', seq, state: stateSnapshot, players: lobbyPlayers });
+  }
+
+  function broadcastState(stateSnapshot, duelSnapshot = null) {
+    if (!isActive() || !matchStarted) return;
+    seq += 1;
+    broadcastAll({ type: 'state_sync', seq, state: stateSnapshot, duel: duelSnapshot || null });
+  }
+
+  function leaveRoom() {
+    if (hostConn) { try { hostConn.close(); } catch {} hostConn = null; }
+    for (const conn of guestConns.values()) { try { conn.close(); } catch {} }
+    guestConns.clear();
+    if (peer) { try { peer.destroy(); } catch {} peer = null; }
+    mode = null;
+    roomCode = null;
+    lobbyPlayers = [];
+    localHeroUid = null;
+    matchStarted = false;
+    seq = 0;
+  }
+
+  window.Emberfall.PEER = {
+    on,
+    isAvailable,
+    isActive,
+    isHost,
+    getInfo,
+    setLocalHeroUid,
+    getInviteUrl,
+    hostRoom,
+    joinRoom,
+    updateLocalHeroDraft,
+    startOnlineMatch,
+    broadcastState,
+    leaveRoom,
+  };
+})();

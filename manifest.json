@@ -1,0 +1,18 @@
+{
+  "name": "Emberfall: Free-for-All Dungeon Race",
+  "short_name": "Emberfall",
+  "description": "Free-for-all tabletop-inspired dungeon race with 6 classes, custom gear, PvP, and Malakor the Evil Wizard.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0b0910",
+  "theme_color": "#1a1624",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
