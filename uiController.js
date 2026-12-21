@@ -150,6 +150,13 @@
     renderer.start();
     showScreen('title');
 
+    let wasNarrow = window.innerWidth <= 980;
+    window.addEventListener('resize', () => {
+      const isNarrow = window.innerWidth <= 980;
+      if (isNarrow && !wasNarrow) $('side-drawer')?.classList.add('hidden');
+      wasNarrow = isNarrow;
+    });
+
     STATE.on((ev) => {
       if (ev === 'log' && activeDrawerTab === 'log') renderDrawer();
       else if (ev === 'saved') showDiceToast('✓', 'Game Saved', `Slot ${STATE.getState().savedSlot}`, 'normal', 1100);
@@ -2010,6 +2017,9 @@
   // ==================== TURN LOOP & RESPAWN ====================
   function handleEndTurn() {
     if (isBusy) return;
+    clearTimeout(diceTimer);
+    $('dice-toast')?.classList.add('hidden');
+    if (renderer && renderer.resetInput) renderer.resetInput();
     const st = STATE.getState();
     if (st.screen === 'victory') { showVictoryScreen(); return; }
     const curActive = STATE.getActiveUnit();
