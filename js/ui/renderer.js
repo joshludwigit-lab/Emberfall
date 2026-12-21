@@ -112,20 +112,42 @@
 
     bindEvents() {
       this.activePointers = new Map();
+      this.downPointerId = null;
       this.pinchDist = null;
 
+      const clearPointers = () => {
+        this.activePointers.clear();
+        this.downPointerId = null;
+        this.pinchDist = null;
+        this.isDragging = false;
+        this.dragMoved = false;
+      };
+      window.addEventListener('blur', clearPointers);
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) clearPointers();
+      });
+
       this.canvas.addEventListener('pointerdown', (e) => {
+        // Recover cleanly if a previous pointer never delivered pointerup/pointercancel
+        if (e.isPrimary && !this.isDragging && this.activePointers.size > 0) {
+          this.activePointers.clear();
+          this.pinchDist = null;
+        }
         this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         if (this.activePointers.size === 2) {
           const pts = Array.from(this.activePointers.values());
           this.pinchDist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
           this.dragMoved = true;
+          this.downPointerId = null;
           return;
         }
-        this.isDragging = true;
-        this.dragMoved = false;
-        this.dragStart = { x: e.clientX, y: e.clientY };
-        this.camStart = { x: this.camX, y: this.camY };
+        if (this.activePointers.size === 1) {
+          this.downPointerId = e.pointerId;
+          this.isDragging = true;
+          this.dragMoved = false;
+          this.dragStart = { x: e.clientX, y: e.clientY };
+          this.camStart = { x: this.camX, y: this.camY };
+        }
       });
 
       window.addEventListener('pointermove', (e) => {
@@ -150,10 +172,11 @@
           this.dragMoved = true;
           return;
         }
-        if (this.isDragging) {
+        if (this.isDragging && e.pointerId === this.downPointerId) {
           const dx = e.clientX - this.dragStart.x;
           const dy = e.clientY - this.dragStart.y;
-          if (Math.hypot(dx, dy) > 8) {
+          const dragThreshold = (e.pointerType === 'touch' || e.pointerType === 'pen') ? 14 : 8;
+          if (Math.hypot(dx, dy) > dragThreshold) {
             this.dragMoved = true;
             this.camX = this.camStart.x + dx;
             this.camY = this.camStart.y + dy;
@@ -172,12 +195,25 @@
       const endPointer = (e) => {
         this.activePointers.delete(e.pointerId);
         if (this.activePointers.size < 2) this.pinchDist = null;
-        if (!this.isDragging) return;
+        if (e.type === 'pointercancel') {
+          if (e.pointerId === this.downPointerId || this.activePointers.size === 0) {
+            this.isDragging = false;
+            this.downPointerId = null;
+          }
+          return;
+        }
+        if (!this.isDragging || e.pointerId !== this.downPointerId) return;
         const wasDrag = this.dragMoved;
         this.isDragging = false;
-        if (!wasDrag && e.target === this.canvas && (e.button === 0 || e.pointerType === 'touch')) {
-          const tile = this.screenToTile(e.clientX, e.clientY);
-          if (this.cb.onClickTile) this.cb.onClickTile(tile);
+        this.downPointerId = null;
+        const isPrimaryTap = e.pointerType === 'touch' || e.pointerType === 'pen' || e.button === 0 || e.button === -1;
+        if (!wasDrag && isPrimaryTap) {
+          const rect = this.canvas.getBoundingClientRect();
+          const insideCanvas = e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom;
+          if (e.target === this.canvas || insideCanvas) {
+            const tile = this.screenToTile(e.clientX, e.clientY);
+            if (this.cb.onClickTile) this.cb.onClickTile(tile);
+          }
         }
       };
       window.addEventListener('pointerup', endPointer);

@@ -538,7 +538,12 @@
 
   function enterAttackMode() {
     const a = STATE.getActiveUnit();
-    if (!a || a.team !== 'player' || !a.hasAction) return;
+    if (!a || a.team !== 'player') return;
+    if (!a.hasAction) {
+      AUDIO.miss();
+      showDiceToast('ACT', 'No Action Left', 'You already used your Action this turn!', 'normal', 1300);
+      return;
+    }
     selectedMode = 'attack';
     selectedAbilityId = null;
     selectedItemRef = null;
@@ -546,6 +551,18 @@
     AUDIO.click();
     updateOverlays();
     renderActionBar();
+    const count = Object.keys(renderer.overlays.targetTiles || {}).length;
+    if (count === 0) {
+      showDiceToast(
+        '⚔',
+        'No Target in Range',
+        !a.rolledMove ? 'Roll 2d6 Move first to reach an enemy!' : `Move closer (have ${a.movementLeft || 0} move left).`,
+        'normal',
+        1500
+      );
+    } else {
+      showDiceToast('⚔', `${count} Target${count === 1 ? '' : 's'} Highlighted`, 'Tap a red, orange, or gold enemy to fight!', 'normal', 1200);
+    }
   }
 
   function togglePopover(kind) {
@@ -581,6 +598,8 @@
         if (!ENGINE.canAttackTarget(st, active, u)) continue;
         if (ENGINE.distChebyshev(active.x, active.y, u.x, u.y) <= range && ENGINE.hasLineOfSight(st.floor, active.x, active.y, u.x, u.y)) {
           ov.targetTiles[`${u.x},${u.y}`] = u.team === 'player' ? '#fbbf24' : '#f87171';
+        } else if (active.rolledMove && (active.movementLeft || 0) > 0 && findBestChargePath(st, active, u)) {
+          ov.targetTiles[`${u.x},${u.y}`] = '#fb923c';
         }
       }
     } else if (selectedMode === 'spell' && selectedAbilityId) {
@@ -604,89 +623,6 @@
           }
         }
         ov.aoeValidTiles = ov.targetTiles;
-      } else if (e.data.effect === 'restore_spirit') {
-        if (e.data.actionType === 'bonus') hero.hasBonusAction = false; else hero.hasAction = false;
-        hero.inventory = hero.inventory.filter((it) => it.uid !== e.uid);
-        const restored = ENGINE.restoreSpirit(hero, e.data.spiritAmount || e.data.amount || 6);
-        AUDIO.spell();
-        renderer.addFloat(hero.x, hero.y, `+${restored} SPR`, '#38bdf8', true);
-        STATE.addLog(`${hero.name} drinks ${e.data.name} (+${restored} Spirit).`, 'spell');
-        resetToMoveMode();
-        refreshAllUI();
-      } else if (e.data.effect === 'restore_corruption') {
-        if (e.data.actionType === 'bonus') hero.hasBonusAction = false; else hero.hasAction = false;
-        hero.inventory = hero.inventory.filter((it) => it.uid !== e.uid);
-        const restored = ENGINE.restoreCorruption(hero, e.data.amount || 6);
-        AUDIO.spell();
-        renderer.addFloat(hero.x, hero.y, `+${restored} COR`, '#c084fc', true);
-        STATE.addLog(`${hero.name} drinks ${e.data.name} (+${restored} Corruption).`, 'spell');
-        resetToMoveMode();
-        refreshAllUI();
-      } else if (e.data.effect === 'restore_dex') {
-        if (e.data.actionType === 'bonus') hero.hasBonusAction = false; else hero.hasAction = false;
-        hero.inventory = hero.inventory.filter((it) => it.uid !== e.uid);
-        const restored = ENGINE.restoreDex(hero, e.data.amount || 6);
-        AUDIO.heal();
-        renderer.addFloat(hero.x, hero.y, `+${restored} DEX`, '#4ade80', true);
-        STATE.addLog(`${hero.name} drinks ${e.data.name} (+${restored} Dexterity).`, 'info');
-        resetToMoveMode();
-        refreshAllUI();
-      } else if (e.data.effect === 'restore_focus') {
-        if (e.data.actionType === 'bonus') hero.hasBonusAction = false; else hero.hasAction = false;
-        hero.inventory = hero.inventory.filter((it) => it.uid !== e.uid);
-        const restored = ENGINE.restoreFocus(hero, e.data.amount || 6);
-        AUDIO.heal();
-        renderer.addFloat(hero.x, hero.y, `+${restored} FOC`, '#f59e0b', true);
-        STATE.addLog(`${hero.name} drinks ${e.data.name} (+${restored} Focus).`, 'info');
-        resetToMoveMode();
-        refreshAllUI();
-      } else if (e.data.effect === 'restore_mana') {
-        if (e.data.actionType === 'bonus') hero.hasBonusAction = false; else hero.hasAction = false;
-        hero.inventory = hero.inventory.filter((it) => it.uid !== e.uid);
-        if (hero.usesSpirit) {
-          const restored = ENGINE.restoreSpirit(hero, e.data.spiritAmount || 6);
-          AUDIO.spell();
-          renderer.addFloat(hero.x, hero.y, `+${restored} SPR`, '#38bdf8', true);
-          STATE.addLog(`${hero.name} drinks ${e.data.name} (+${restored} Spirit).`, 'spell');
-        } else if (hero.usesMana) {
-          const restored = ENGINE.restoreMana(hero, e.data.manaAmount || 6);
-          AUDIO.spell();
-          renderer.addFloat(hero.x, hero.y, `+${restored} MP`, '#60a5fa', true);
-          STATE.addLog(`${hero.name} drinks ${e.data.name} (+${restored} Mana).`, 'spell');
-        } else if (hero.usesCorruption) {
-          const restored = ENGINE.restoreCorruption(hero, e.data.manaAmount || 6);
-          AUDIO.spell();
-          renderer.addFloat(hero.x, hero.y, `+${restored} COR`, '#c084fc', true);
-          STATE.addLog(`${hero.name} drinks ${e.data.name} (+${restored} Corruption).`, 'spell');
-        } else {
-          const restored = ENGINE.restoreManaSlots(hero, e.data.amount || 2);
-          AUDIO.spell();
-          renderer.addFloat(hero.x, hero.y, `+${restored} MANA`, '#60a5fa', true);
-          STATE.addLog(`${hero.name} drinks ${e.data.name} (+${restored} spell slot(s)).`, 'spell');
-        }
-        resetToMoveMode();
-        refreshAllUI();
-      } else if (e.data.effect === 'restore_stamina') {
-        if (e.data.actionType === 'bonus') hero.hasBonusAction = false; else hero.hasAction = false;
-        hero.inventory = hero.inventory.filter((it) => it.uid !== e.uid);
-        if (hero.usesDex) {
-          const restored = ENGINE.restoreDex(hero, e.data.amount || 6);
-          AUDIO.heal();
-          renderer.addFloat(hero.x, hero.y, `+${restored} DEX`, '#4ade80', true);
-          STATE.addLog(`${hero.name} drinks ${e.data.name} (+${restored} Dexterity).`, 'info');
-        } else if (hero.usesFocus) {
-          const restored = ENGINE.restoreFocus(hero, e.data.amount || 6);
-          AUDIO.heal();
-          renderer.addFloat(hero.x, hero.y, `+${restored} FOC`, '#f59e0b', true);
-          STATE.addLog(`${hero.name} drinks ${e.data.name} (+${restored} Focus).`, 'info');
-        } else {
-          const restored = ENGINE.restoreStamina(hero, e.data.amount || 6);
-          AUDIO.heal();
-          renderer.addFloat(hero.x, hero.y, `+${restored} STM`, '#facc15', true);
-          STATE.addLog(`${hero.name} drinks ${e.data.name} (+${restored} Stamina).`, 'info');
-        }
-        resetToMoveMode();
-        refreshAllUI();
       } else {
         for (const u of STATE.getAllUnits()) {
           if (!ENGINE.canAttackTarget(st, active, u)) continue;
@@ -1254,21 +1190,52 @@
     }
 
     if (selectedMode === 'attack') {
-      if (targetUnit && targetUnit.uid !== active.uid && active.hasAction && ENGINE.canAttackTarget(st, active, targetUnit)) {
-        const w = ENGINE.getWeapon(active);
-        const dist = ENGINE.distChebyshev(active.x, active.y, targetUnit.x, targetUnit.y);
-        if (dist <= (w.range || 1) && ENGINE.hasLineOfSight(st.floor, active.x, active.y, targetUnit.x, targetUnit.y)) {
-          openBattleConfirmModal(active, targetUnit);
-          return;
+      let chosenTarget = targetUnit;
+      // On zoomed-out mobile screens, allow tapping right next to a highlighted enemy in Attack mode
+      if (!chosenTarget && renderer.overlays.targetTiles) {
+        let bestDist = Infinity;
+        for (const tk of Object.keys(renderer.overlays.targetTiles)) {
+          const [txs, tys] = tk.split(',');
+          const tx = parseInt(txs, 10);
+          const ty = parseInt(tys, 10);
+          const cheb = ENGINE.distChebyshev(tile.x, tile.y, tx, ty);
+          if (cheb <= 1) {
+            const d = ENGINE.distEuclidean(tile.x, tile.y, tx, ty);
+            if (d < bestDist) {
+              const cand = ENGINE.unitAt(st, tx, ty);
+              if (cand && cand.uid !== active.uid && ENGINE.canAttackTarget(st, active, cand)) {
+                bestDist = d;
+                chosenTarget = cand;
+              }
+            }
+          }
         }
-        const charge = findBestChargePath(st, active, targetUnit);
-        if (charge) {
-          openBattleConfirmModal(active, targetUnit, charge.path, charge.cost);
-          return;
-        }
-        if (dist <= (w.range || 1)) showDiceToast('LoS', 'Blocked!', 'A pillar blocks line of sight to this target.', 'fail', 1300);
-        else showDiceToast('RNG', 'Out of Reach!', !active.rolledMove ? 'Roll 2d6 Move first to close distance!' : `Too far away (have ${active.movementLeft} move left).`, 'normal', 1300);
       }
+      if (!chosenTarget || chosenTarget.uid === active.uid) {
+        showDiceToast('⚔', 'Select an Enemy', 'Tap a highlighted monster or rival to fight.', 'normal', 1100);
+        return;
+      }
+      if (!active.hasAction) {
+        showDiceToast('ACT', 'No Action Left', 'You already used your Action this turn!', 'normal', 1300);
+        return;
+      }
+      if (!ENGINE.canAttackTarget(st, active, chosenTarget)) {
+        showDiceToast('🛡', 'Protected!', 'Players in a Safe Zone cannot engage in PvP.', 'fail', 1300);
+        return;
+      }
+      const w = ENGINE.getWeapon(active);
+      const dist = ENGINE.distChebyshev(active.x, active.y, chosenTarget.x, chosenTarget.y);
+      if (dist <= (w.range || 1) && ENGINE.hasLineOfSight(st.floor, active.x, active.y, chosenTarget.x, chosenTarget.y)) {
+        openBattleConfirmModal(active, chosenTarget);
+        return;
+      }
+      const charge = findBestChargePath(st, active, chosenTarget);
+      if (charge) {
+        openBattleConfirmModal(active, chosenTarget, charge.path, charge.cost);
+        return;
+      }
+      if (dist <= (w.range || 1)) showDiceToast('LoS', 'Blocked!', 'A pillar blocks line of sight to this target.', 'fail', 1300);
+      else showDiceToast('RNG', 'Out of Reach!', !active.rolledMove ? 'Roll 2d6 Move first to close distance!' : `Too far away (have ${active.movementLeft} move left).`, 'normal', 1300);
       return;
     }
 
