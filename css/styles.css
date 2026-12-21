@@ -1477,8 +1477,10 @@ button.duel-ab-item:disabled {
   }
   .duel-header h3 { font-size: 16px; }
   .duel-arena { grid-template-columns: 1fr; gap: 10px; }
-  .duel-center { order: 2; }
-  .duel-log { min-height: 90px; max-height: 170px; overflow-y: auto; }
+  .duel-card { min-width: 0; overflow: hidden; }
+  .duel-center { order: 2; min-width: 0; }
+  .duel-center:has(.duel-result-banner) { order: -1; }
+  .duel-log { min-height: 90px; max-height: 170px; overflow-y: auto; overflow-x: hidden; contain: layout paint; }
   .duel-vs { font-size: 22px; margin-top: 0; }
   .duel-stat-strip { grid-template-columns: repeat(3, 1fr); }
   .duel-avatar { width: 46px; height: 46px; font-size: 22px; }
@@ -1600,7 +1602,7 @@ button.duel-ab-item:disabled {
   .pass-banner .pb-name { font-size: 20px; }
 
   .dice-toast {
-    top: calc(10px + env(safe-area-inset-top));
+    top: calc(108px + env(safe-area-inset-top));
     width: min(92vw, 340px);
     padding: 10px 14px;
     gap: 10px;

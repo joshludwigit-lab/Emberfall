@@ -150,6 +150,13 @@
     renderer.start();
     showScreen('title');
 
+    let wasNarrow = window.innerWidth <= 980;
+    window.addEventListener('resize', () => {
+      const isNarrow = window.innerWidth <= 980;
+      if (isNarrow && !wasNarrow) $('side-drawer')?.classList.add('hidden');
+      wasNarrow = isNarrow;
+    });
+
     STATE.on((ev) => {
       if (ev === 'log' && activeDrawerTab === 'log') renderDrawer();
       else if (ev === 'saved') showDiceToast('✓', 'Game Saved', `Slot ${STATE.getState().savedSlot}`, 'normal', 1100);
@@ -594,11 +601,14 @@
       ov.mode = 'attack';
       const w = ENGINE.getWeapon(active);
       const range = w.range || 1;
+      const freshReach = (active.rolledMove && (active.movementLeft || 0) > 0)
+        ? ENGINE.getReachableTiles(st, active, active.movementLeft, false)
+        : null;
       for (const u of STATE.getAllUnits()) {
         if (!ENGINE.canAttackTarget(st, active, u)) continue;
         if (ENGINE.distChebyshev(active.x, active.y, u.x, u.y) <= range && ENGINE.hasLineOfSight(st.floor, active.x, active.y, u.x, u.y)) {
           ov.targetTiles[`${u.x},${u.y}`] = u.team === 'player' ? '#fbbf24' : '#f87171';
-        } else if (active.rolledMove && (active.movementLeft || 0) > 0 && findBestChargePath(st, active, u)) {
+        } else if (freshReach && findBestChargePath(st, active, u, freshReach)) {
           ov.targetTiles[`${u.x},${u.y}`] = '#fb923c';
         }
       }
@@ -1129,17 +1139,31 @@
     `);
     $('bc-cancel').addEventListener('click', () => closeModal());
     $('bc-yes').addEventListener('click', async () => {
+      const btn = $('bc-yes');
+      if (btn) btn.disabled = true;
       closeModal();
-      if (movePath && movePath.length > 0 && moveCost > 0) {
-        await animateMoveUnit(active, movePath, moveCost);
+      if (!active || !targetUnit || !ENGINE.isAlive(active) || !ENGINE.isAlive(targetUnit)) {
+        refreshAllUI();
+        return;
       }
-      startMonsterDuel(active, targetUnit, null);
+      try {
+        if (movePath && movePath.length > 0 && moveCost > 0) {
+          await animateMoveUnit(active, movePath, moveCost);
+        }
+        if (ENGINE.isAlive(active) && ENGINE.isAlive(targetUnit)) {
+          startMonsterDuel(active, targetUnit, null);
+        }
+      } catch (err) {
+        console.error('[Start battle]', err);
+        isBusy = false;
+        refreshAllUI();
+      }
     });
   }
 
-  function findBestChargePath(st, active, targetUnit) {
+  function findBestChargePath(st, active, targetUnit, precomputedReach = null) {
     if (!active.rolledMove || (active.movementLeft || 0) <= 0) return null;
-    const fresh = ENGINE.getReachableTiles(st, active, active.movementLeft, false);
+    const fresh = precomputedReach || ENGINE.getReachableTiles(st, active, active.movementLeft, false);
     const reach = fresh?.reachable;
     if (!reach) return null;
     const w = ENGINE.getWeapon(active);
@@ -1993,6 +2017,9 @@
   // ==================== TURN LOOP & RESPAWN ====================
   function handleEndTurn() {
     if (isBusy) return;
+    clearTimeout(diceTimer);
+    $('dice-toast')?.classList.add('hidden');
+    if (renderer && renderer.resetInput) renderer.resetInput();
     const st = STATE.getState();
     if (st.screen === 'victory') { showVictoryScreen(); return; }
     const curActive = STATE.getActiveUnit();
@@ -2469,6 +2496,7 @@
   }
 
   function openModal(html, locked = false) {
+    if (renderer && renderer.resetInput) renderer.resetInput();
     $('modal-card').innerHTML = html;
     $('modal-root').dataset.locked = locked ? '1' : '';
     $('modal-root').classList.remove('hidden');
@@ -2477,6 +2505,7 @@
   function closeModal() {
     $('modal-root').classList.add('hidden');
     $('modal-root').dataset.locked = '';
+    if (renderer && renderer.resetInput) renderer.resetInput();
   }
 
   function showPassBanner(hero) {
@@ -2510,6 +2539,8 @@
 
   // ==================== FIGHT-TO-THE-FINISH DUEL (PvE & PvP!) ====================
   function startMonsterDuel(hero, monster, openingMove, isAmbush = false) {
+    if (renderer && renderer.resetInput) renderer.resetInput();
+    isBusy = false;
     const st = STATE.getState();
     const isPvp = monster.team === 'player';
     st.lastKillLoot = null;
@@ -3028,10 +3059,11 @@
     if (duel.ended === 'loss') {
       $('duel-finish-loss').addEventListener('click', () => {
         const deadHero = duel.hero;
+        const wasAmbush = duel.isAmbush;
         duel = null;
         $('duel-overlay').classList.add('hidden');
         refreshAllUI();
-        openRespawnModalAfterDuel(deadHero);
+        openRespawnModalAfterDuel(deadHero, wasAmbush);
       });
       return;
     }
@@ -3135,13 +3167,35 @@
             refreshAllUI();
             if (isOnline()) broadcastOnlineNow();
           };
-          advancePvpTurn(0);
+          try { advancePvpTurn(0); }
+          catch (err) {
+            console.error('[PvP turn]', err);
+            if (duel && !duel.ended) {
+              duel.hero.hasAction = true;
+              duel.hero.hasBonusAction = true;
+              duel.busy = false;
+              duelLog('⚠ Recovered from PvP turn error — continue fighting!', 'sys');
+              renderDuel();
+            }
+          }
         }, 420);
       } else {
         // Monster counterattack happens automatically as soon as the player finishes their Action!
         duel.busy = true;
         renderDuel();
-        setTimeout(() => runDuelMonsterTurn(), 520);
+        setTimeout(() => {
+          try { runDuelMonsterTurn(); }
+          catch (err) {
+            console.error('[Duel monster turn]', err);
+            if (duel && !duel.ended) {
+              duel.hero.hasAction = true;
+              duel.hero.hasBonusAction = true;
+              duel.busy = false;
+              duelLog('⚠ Recovered from turn error — continue fighting!', 'sys');
+              renderDuel();
+            }
+          }
+        }, 520);
       }
     }
   }
@@ -4020,7 +4074,7 @@
     }));
   }
 
-  function openRespawnModalAfterDuel(hero) {
+  function openRespawnModalAfterDuel(hero, wasAmbush = false) {
     const st = STATE.getState();
     openModal(`
       <h3>💀 ${escapeHtml(hero.name)} Was Slain!</h3>
@@ -4040,7 +4094,17 @@
       closeModal();
       renderer.centerOnTile(hero.x, hero.y);
       renderer.addBurst(hero.x, hero.y, z.color, 18);
-      handleEndTurn();
+      const cur = STATE.getActiveUnit();
+      // If a different player was ambushed during cur's turn, resume cur's turn instead of skipping it!
+      if (wasAmbush && cur && cur.uid !== hero.uid && cur.team === 'player') {
+        refreshAllUI();
+        if (isOnline()) broadcastOnlineNow();
+        renderer.centerOnTile(cur.x, cur.y);
+        if (cur.needsRespawn) openRespawnModal(cur);
+        else showPassBanner(cur);
+      } else {
+        handleEndTurn();
+      }
     }));
   }
 

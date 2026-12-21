@@ -121,18 +121,21 @@
         this.pinchDist = null;
         this.isDragging = false;
         this.dragMoved = false;
+        this._lastPointerTs = 0;
       };
+      this.resetInput = clearPointers;
       window.addEventListener('blur', clearPointers);
       document.addEventListener('visibilitychange', () => {
         if (document.hidden) clearPointers();
       });
 
       this.canvas.addEventListener('pointerdown', (e) => {
-        // Recover cleanly if a previous pointer never delivered pointerup/pointercancel
-        if (e.isPrimary && !this.isDragging && this.activePointers.size > 0) {
-          this.activePointers.clear();
-          this.pinchDist = null;
+        const now = performance.now();
+        // Recover cleanly if a previous pointer never delivered pointerup/pointercancel (e.g. after a modal, duel, or pinch)
+        if (e.isPrimary && this.activePointers.size > 0 && (!this.isDragging || (this._lastPointerTs && now - this._lastPointerTs > 1200))) {
+          clearPointers();
         }
+        this._lastPointerTs = now;
         this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         if (this.activePointers.size === 2) {
           const pts = Array.from(this.activePointers.values());
@@ -151,6 +154,7 @@
       });
 
       window.addEventListener('pointermove', (e) => {
+        this._lastPointerTs = performance.now();
         if (this.activePointers.has(e.pointerId)) {
           this.activePointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
         }
