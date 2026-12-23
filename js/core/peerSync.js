@@ -1,89 +1,31 @@
 (function () {
   window.Emberfall = window.Emberfall || {};
 
-  const PEER_PREFIX = 'emberfall-';
+  // Zero-account public WebSocket relay (itty.ws, port 443 WSS, 100 KB max payload).
+  // Replaces WebRTC/PeerJS so phones work reliably across client-isolated Wi-Fi,
+  // iOS Safari, Android Chrome, and 5G/LTE cellular with no ICE/TURN failures.
+  const WS_BASE = 'wss://itty.ws/c/emberfall-room-';
   const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-  const PEER_OPTIONS = {
-    host: '0.peerjs.com',
-    port: 443,
-    path: '/',
-    secure: true,
-    config: {
-      iceCandidatePoolSize: 2,
-      iceServers: [
-        { urls: 'stun:stun.l.google.com:19302' },
-        { urls: 'stun:stun1.l.google.com:19302' },
-        { urls: 'stun:stun.cloudflare.com:3478' },
-        { urls: 'stun:openrelay.metered.ca:80' },
-        {
-          urls: 'turn:openrelay.metered.ca:80',
-          username: 'openrelayproject',
-          credential: 'openrelayproject',
-        },
-        {
-          urls: 'turn:openrelay.metered.ca:443',
-          username: 'openrelayproject',
-          credential: 'openrelayproject',
-        },
-        {
-          urls: 'turn:openrelay.metered.ca:443?transport=tcp',
-          username: 'openrelayproject',
-          credential: 'openrelayproject',
-        },
-        {
-          urls: 'turns:openrelay.metered.ca:443?transport=tcp',
-          username: 'openrelayproject',
-          credential: 'openrelayproject',
-        },
-      ],
-    },
-  };
 
-  let peer = null;
+  let ws = null;
+  let intentionalClose = false;
+  let reconnectTimer = null;
+  let myPeerId = null;
+  let hostPeerId = null;
   let mode = null; // null | 'host' | 'guest'
   let roomCode = null;
-  let hostConn = null; // guest -> host
-  let guestConns = new Map(); // host: peerId -> DataConnection
   let lobbyPlayers = []; // [{ peerId, heroUid, name, race, classId, color, isHost }]
   let localHeroUid = null;
+  let localHeroDraft = null;
   let seq = 0;
   let matchStarted = false;
   let signalStatus = 'offline'; // 'offline' | 'connecting' | 'online' | 'reconnecting'
   let wakeLock = null;
+  let pendingJoinResolve = null;
+  let pendingJoinReject = null;
+  let pendingJoinTimer = null;
+  let pendingJoinRetries = 0;
   let listeners = [];
-
-  async function requestWakeLock() {
-    try {
-      if (typeof navigator !== 'undefined' && navigator.wakeLock && !wakeLock) {
-        wakeLock = await navigator.wakeLock.request('screen');
-        wakeLock.addEventListener('release', () => { wakeLock = null; });
-      }
-    } catch {}
-  }
-
-  function releaseWakeLock() {
-    if (wakeLock) {
-      try { wakeLock.release(); } catch {}
-      wakeLock = null;
-    }
-  }
-
-  function setSignalStatus(status, detail = '') {
-    signalStatus = status;
-    emit('signal_status', { status, detail, roomCode });
-  }
-
-  if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && peer && !peer.destroyed) {
-        if (mode === 'host') requestWakeLock();
-        if (peer.disconnected) {
-          setSignalStatus('reconnecting');
-          try { peer.reconnect(); } catch {}
-        }
-      }
-    });
-  }
 
   function emit(type, payload) {
     listeners.forEach((fn) => {
@@ -103,11 +45,11 @@
   }
 
   function isAvailable() {
-    return typeof window.Peer === 'function';
+    return typeof window.WebSocket === 'function';
   }
 
   function isActive() {
-    return mode !== null && peer !== null;
+    return mode !== null && ws !== null;
   }
 
   function isHost() {
@@ -124,7 +66,7 @@
       matchStarted,
       signalStatus,
       lobbyPlayers: lobbyPlayers.slice(),
-      peerCount: isHost() ? guestConns.size + 1 : (hostConn && hostConn.open ? lobbyPlayers.length || 2 : 0),
+      peerCount: lobbyPlayers.length,
     };
   }
 
@@ -143,49 +85,71 @@
     }
   }
 
-  function sendTo(conn, msg) {
-    if (conn && conn.open) {
-      try { conn.send(msg); } catch (e) { console.warn('[PeerSync send]', e); }
+  function setSignalStatus(status, detail = '') {
+    signalStatus = status;
+    emit('signal_status', { status, detail, roomCode });
+  }
+
+  async function requestWakeLock() {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.wakeLock && !wakeLock) {
+        wakeLock = await navigator.wakeLock.request('screen');
+        wakeLock.addEventListener('release', () => { wakeLock = null; });
+      }
+    } catch {}
+  }
+
+  function releaseWakeLock() {
+    if (wakeLock) {
+      try { wakeLock.release(); } catch {}
+      wakeLock = null;
     }
   }
 
-  function broadcastAll(msg, excludePeerId = null) {
-    if (isHost()) {
-      for (const [pid, conn] of guestConns.entries()) {
-        if (pid !== excludePeerId) sendTo(conn, msg);
-      }
-    } else if (hostConn) {
-      sendTo(hostConn, msg);
+  function clearJoinTimers() {
+    if (pendingJoinTimer) { clearTimeout(pendingJoinTimer); pendingJoinTimer = null; }
+  }
+
+  function sendRaw(msg) {
+    if (!ws || ws.readyState !== window.WebSocket.OPEN) return false;
+    try {
+      ws.send(JSON.stringify(msg));
+      return true;
+    } catch (e) {
+      console.warn('[PeerSync send]', e);
+      return false;
     }
   }
 
   function broadcastLobby() {
     if (!isHost()) return;
-    const msg = { type: 'lobby_update', roomCode, players: lobbyPlayers };
-    broadcastAll(msg);
+    sendRaw({ type: 'lobby_update', roomCode, hostId: myPeerId, players: lobbyPlayers });
     emit('lobby_update', { roomCode, players: lobbyPlayers.slice() });
   }
 
-  function handleMessage(senderPeerId, msg) {
+  function handleAppMessage(senderUid, msg) {
     if (!msg || !msg.type) return;
 
     if (isHost()) {
       if (msg.type === 'join_req') {
         if (matchStarted) {
-          sendTo(guestConns.get(senderPeerId), { type: 'error', message: 'This match has already started.' });
+          sendRaw({ type: 'error', to: senderUid, message: 'This match has already started.' });
           return;
         }
-        if (lobbyPlayers.length >= 5) {
-          sendTo(guestConns.get(senderPeerId), { type: 'error', message: 'Room is full (5/5 players).' });
+        if (lobbyPlayers.length >= 5 && !lobbyPlayers.some((p) => p.peerId === senderUid)) {
+          sendRaw({ type: 'error', to: senderUid, message: 'Room is full (5/5 players).' });
           return;
         }
-        const existing = lobbyPlayers.find((p) => p.peerId === senderPeerId);
         const hero = msg.hero || {};
+        const existing = lobbyPlayers.find((p) => p.peerId === senderUid);
         if (existing) {
-          Object.assign(existing, { name: hero.name, race: hero.race, classId: hero.classId, color: hero.color });
+          existing.name = String(hero.name || existing.name).slice(0, 18);
+          existing.race = hero.race || existing.race;
+          existing.classId = hero.classId || existing.classId;
+          existing.color = hero.color || existing.color;
         } else {
           lobbyPlayers.push({
-            peerId: senderPeerId,
+            peerId: senderUid,
             heroUid: null,
             name: String(hero.name || `Player ${lobbyPlayers.length + 1}`).slice(0, 18),
             race: hero.race || 'human',
@@ -196,7 +160,7 @@
         }
         broadcastLobby();
       } else if (msg.type === 'update_hero') {
-        const p = lobbyPlayers.find((x) => x.peerId === senderPeerId);
+        const p = lobbyPlayers.find((x) => x.peerId === senderUid);
         if (p && !matchStarted && msg.hero) {
           p.name = String(msg.hero.name || p.name).slice(0, 18);
           p.race = msg.hero.race || p.race;
@@ -204,11 +168,16 @@
           p.color = msg.hero.color || p.color;
           broadcastLobby();
         }
+      } else if (msg.type === 'player_leave') {
+        if (!matchStarted) {
+          lobbyPlayers = lobbyPlayers.filter((x) => x.peerId !== senderUid);
+          broadcastLobby();
+        } else {
+          emit('peer_left', { peerId: senderUid });
+        }
       } else if (msg.type === 'state_sync') {
         if (typeof msg.seq === 'number' && msg.seq <= seq) return;
         seq = msg.seq || (seq + 1);
-        // Relay authoritative state to all OTHER guests
-        broadcastAll({ type: 'state_sync', seq, state: msg.state, duel: msg.duel || null, fromPeerId: senderPeerId }, senderPeerId);
         emit('state_sync', { seq, state: msg.state, duel: msg.duel || null });
       }
       return;
@@ -216,110 +185,191 @@
 
     // Guest message handling
     if (msg.type === 'error') {
-      emit('error', { message: msg.message || 'Connection error.' });
+      if (msg.to && msg.to !== myPeerId) return;
+      if (pendingJoinReject) {
+        const rej = pendingJoinReject;
+        pendingJoinResolve = null;
+        pendingJoinReject = null;
+        clearJoinTimers();
+        leaveRoom();
+        rej(new Error(msg.message || 'Connection error.'));
+      } else {
+        emit('error', { message: msg.message || 'Connection error.' });
+      }
     } else if (msg.type === 'lobby_update') {
+      if (msg.hostId) hostPeerId = msg.hostId;
       roomCode = msg.roomCode || roomCode;
       lobbyPlayers = Array.isArray(msg.players) ? msg.players : [];
+      if (pendingJoinResolve) {
+        const res = pendingJoinResolve;
+        pendingJoinResolve = null;
+        pendingJoinReject = null;
+        clearJoinTimers();
+        res({ roomCode, peerId: myPeerId });
+      }
       emit('lobby_update', { roomCode, players: lobbyPlayers.slice() });
     } else if (msg.type === 'game_start') {
       matchStarted = true;
       seq = msg.seq || 1;
       lobbyPlayers = Array.isArray(msg.players) ? msg.players : lobbyPlayers;
-      const mine = lobbyPlayers.find((p) => p.peerId === peer.id);
+      const mine = lobbyPlayers.find((p) => p.peerId === myPeerId);
       if (mine && mine.heroUid) localHeroUid = mine.heroUid;
       emit('game_start', { seq, state: msg.state, players: lobbyPlayers.slice(), localHeroUid });
     } else if (msg.type === 'state_sync') {
       if (typeof msg.seq === 'number' && msg.seq <= seq) return;
       seq = msg.seq || (seq + 1);
       emit('state_sync', { seq, state: msg.state, duel: msg.duel || null });
+    } else if (msg.type === 'player_leave' && hostPeerId && senderUid === hostPeerId) {
+      emit('disconnected', { message: 'Host closed the room.' });
     }
   }
 
-  function hostRoom(heroDraft, _attempt = 0) {
+  function openSocket(code, handlers) {
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+    if (ws) {
+      const old = ws;
+      ws = null;
+      try { old.onclose = null; old.onerror = null; old.onmessage = null; old.close(); } catch {}
+    }
+    const socket = new window.WebSocket(`${WS_BASE}${code}`);
+    ws = socket;
+
+    socket.onopen = () => {
+      if (ws !== socket) return;
+      setSignalStatus('online');
+      if (handlers?.onOpen) handlers.onOpen();
+    };
+
+    socket.onmessage = (event) => {
+      if (ws !== socket) return;
+      let packet = null;
+      try { packet = JSON.parse(event.data); } catch { return; }
+      if (!packet) return;
+
+      // itty.ws system join event gives this client its assigned uid
+      if (packet.type === 'join' && packet.self && packet.uid) {
+        const prevId = myPeerId;
+        myPeerId = packet.uid;
+        if (handlers?.onSelfUid) handlers.onSelfUid(myPeerId, prevId);
+        return;
+      }
+
+      if (packet.type === 'leave' && packet.uid) {
+        if (isHost()) {
+          if (!matchStarted) {
+            const before = lobbyPlayers.length;
+            lobbyPlayers = lobbyPlayers.filter((x) => x.peerId !== packet.uid);
+            if (lobbyPlayers.length !== before) broadcastLobby();
+          } else {
+            emit('peer_left', { peerId: packet.uid });
+          }
+        }
+        return;
+      }
+
+      if (packet.message && typeof packet.message === 'object') {
+        handleAppMessage(packet.uid || 'remote', packet.message);
+      }
+    };
+
+    socket.onerror = () => {
+      if (ws !== socket) return;
+      if (handlers?.onError) handlers.onError();
+    };
+
+    socket.onclose = () => {
+      if (ws !== socket || intentionalClose) return;
+      setSignalStatus('reconnecting');
+      reconnectTimer = setTimeout(() => {
+        if (!intentionalClose && mode && roomCode) {
+          openSocket(roomCode, handlers);
+        }
+      }, 1200);
+    };
+  }
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && mode && roomCode && !intentionalClose) {
+        if (mode === 'host') requestWakeLock();
+        if (!ws || ws.readyState === window.WebSocket.CLOSED || ws.readyState === window.WebSocket.CLOSING) {
+          setSignalStatus('reconnecting');
+          openSocket(roomCode, activeHandlers);
+        }
+      }
+    });
+  }
+
+  let activeHandlers = null;
+
+  function hostRoom(heroDraft) {
     return new Promise((resolve, reject) => {
       if (!isAvailable()) {
-        reject(new Error('Online library (PeerJS) did not load. Check your internet connection.'));
+        reject(new Error('WebSockets are not supported on this browser.'));
         return;
       }
       leaveRoom();
+      intentionalClose = false;
       const code = generateCode();
       mode = 'host';
       roomCode = code;
       matchStarted = false;
       seq = 0;
+      localHeroDraft = { ...heroDraft };
+      setSignalStatus('connecting');
 
-      const p = new window.Peer(`${PEER_PREFIX}${code}`, PEER_OPTIONS);
-      peer = p;
       let settled = false;
-
-      p.on('open', (id) => {
-        if (peer !== p || p.destroyed) return;
-        setSignalStatus('online');
-        requestWakeLock();
-        if (!settled) {
-          settled = true;
-          lobbyPlayers = [{
-            peerId: id,
-            heroUid: null,
-            name: String(heroDraft.name || 'Host').slice(0, 18),
-            race: heroDraft.race || 'human',
-            classId: heroDraft.classId || 'fighter',
-            color: heroDraft.color || '#f97316',
-            isHost: true,
-          }];
-          emit('lobby_update', { roomCode: code, players: lobbyPlayers.slice() });
-          resolve({ roomCode: code, peerId: id });
-        } else {
-          emit('lobby_update', { roomCode: code, players: lobbyPlayers.slice() });
-        }
-      });
-
-      p.on('disconnected', () => {
-        if (peer === p && !p.destroyed) {
-          setSignalStatus('reconnecting');
-          setTimeout(() => {
-            if (peer === p && !p.destroyed && p.disconnected) {
-              try { p.reconnect(); } catch {}
-            }
-          }, 800);
-        }
-      });
-
-      p.on('connection', (conn) => {
-        guestConns.set(conn.peer, conn);
-        conn.on('data', (data) => handleMessage(conn.peer, data));
-        conn.on('close', () => {
-          guestConns.delete(conn.peer);
-          if (!matchStarted) {
-            lobbyPlayers = lobbyPlayers.filter((x) => x.peerId !== conn.peer);
-            broadcastLobby();
-          } else {
-            emit('peer_left', { peerId: conn.peer });
-          }
-        });
-        conn.on('error', () => {});
-      });
-
-      p.on('error', (err) => {
+      const failTimer = setTimeout(() => {
         if (!settled) {
           settled = true;
           leaveRoom();
-          if (err?.type === 'unavailable-id' && _attempt < 3) {
-            hostRoom(heroDraft, _attempt + 1).then(resolve, reject);
-            return;
-          }
-          reject(new Error(err?.message || 'Could not create online room. Try again.'));
-        } else {
-          emit('error', { message: err?.message || 'Network error.' });
+          reject(new Error('Could not reach online relay server. Check your internet connection.'));
         }
-      });
+      }, 10000);
+
+      activeHandlers = {
+        onSelfUid: (id, prevId) => {
+          hostPeerId = id;
+          requestWakeLock();
+          if (!settled) {
+            clearTimeout(failTimer);
+            settled = true;
+            lobbyPlayers = [{
+              peerId: id,
+              heroUid: null,
+              name: String(heroDraft.name || 'Host').slice(0, 18),
+              race: heroDraft.race || 'human',
+              classId: heroDraft.classId || 'fighter',
+              color: heroDraft.color || '#f97316',
+              isHost: true,
+            }];
+            emit('lobby_update', { roomCode: code, players: lobbyPlayers.slice() });
+            resolve({ roomCode: code, peerId: id });
+          } else {
+            // Reconnected after mobile sleep — keep existing players & re-broadcast lobby!
+            const me = lobbyPlayers.find((p) => p.isHost || p.peerId === prevId);
+            if (me) me.peerId = id;
+            if (!matchStarted) broadcastLobby();
+          }
+        },
+        onError: () => {
+          if (!settled) {
+            clearTimeout(failTimer);
+            settled = true;
+            leaveRoom();
+            reject(new Error('Could not create online room. Check your internet connection.'));
+          }
+        },
+      };
+
+      openSocket(code, activeHandlers);
     });
   }
 
   function joinRoom(codeRaw, heroDraft, onStatus = null) {
     return new Promise((resolve, reject) => {
       if (!isAvailable()) {
-        reject(new Error('Online library (PeerJS) did not load. Check your internet connection.'));
+        reject(new Error('WebSockets are not supported on this browser.'));
         return;
       }
       const rawStr = String(codeRaw || '').trim();
@@ -330,113 +380,68 @@
         return;
       }
       leaveRoom();
+      intentionalClose = false;
       mode = 'guest';
       roomCode = code;
       matchStarted = false;
       seq = 0;
+      localHeroDraft = { ...heroDraft };
+      pendingJoinResolve = resolve;
+      pendingJoinReject = reject;
+      pendingJoinRetries = 0;
       setSignalStatus('connecting');
-      if (onStatus) onStatus(`Connecting to signaling server…`);
+      if (onStatus) onStatus(`Connecting to room "${code}"…`);
 
-      const p = new window.Peer(PEER_OPTIONS);
-      peer = p;
-      let settled = false;
-      let timeout = null;
-      let unavailableRetries = 0;
-      const MAX_UNAVAILABLE_RETRIES = 4;
-      let connectToHost = null;
-
-      const cleanupTimeout = () => {
-        if (timeout) { clearTimeout(timeout); timeout = null; }
-      };
-
-      const fail = (message) => {
-        cleanupTimeout();
-        if (!settled) {
-          settled = true;
-          leaveRoom();
-          reject(new Error(message));
+      const sendJoinAttempt = () => {
+        if (!pendingJoinResolve || intentionalClose) return;
+        pendingJoinRetries += 1;
+        sendRaw({ type: 'join_req', hero: localHeroDraft });
+        if (onStatus && pendingJoinRetries > 1) {
+          onStatus(`Searching for room "${code}"… (attempt ${pendingJoinRetries}/4)`);
         }
-      };
-
-      connectToHost = () => {
-        if (peer !== p || p.destroyed || settled) return;
-        if (onStatus) onStatus(unavailableRetries > 0 ? `Searching for room "${code}"… (retry ${unavailableRetries}/${MAX_UNAVAILABLE_RETRIES})` : `Joining room "${code}"…`);
-        const conn = p.connect(`${PEER_PREFIX}${code}`, { reliable: true, serialization: 'json' });
-        hostConn = conn;
-        let lastIceState = '';
-        const watchIce = () => {
-          const pc = conn.peerConnection;
-          if (!pc) return;
-          pc.addEventListener('iceconnectionstatechange', () => {
-            lastIceState = pc.iceConnectionState || '';
-            if (!settled && onStatus) {
-              if (lastIceState === 'checking') onStatus(`Connecting to room "${code}"… (relaying via ICE)`);
-              else if (lastIceState === 'connected' || lastIceState === 'completed') onStatus(`Opening room "${code}" channel…`);
-              else if (lastIceState === 'failed') onStatus(`Direct/relay connection failed — retrying…`);
-            }
-          });
-        };
-        setTimeout(watchIce, 50);
-        cleanupTimeout();
-        timeout = setTimeout(() => {
-          const iceNote = lastIceState ? ` [ICE: ${lastIceState}]` : '';
-          fail(`Connection to room "${code}" timed out${iceNote}. Try toggling Wi-Fi off/on, disabling VPN/Private Relay, or hosting from another device.`);
-        }, 25000);
-
-        conn.on('open', () => {
-          cleanupTimeout();
-          if (settled) return;
-          settled = true;
-          setSignalStatus('online');
-          sendTo(conn, { type: 'join_req', hero: heroDraft });
-          resolve({ roomCode: code, peerId: p.id });
-        });
-        conn.on('data', (data) => handleMessage(conn.peer, data));
-        conn.on('close', () => {
-          emit('disconnected', { message: 'Disconnected from host.' });
-        });
-        conn.on('error', (err) => {
-          if (!settled) fail(err?.message || 'Failed to connect to room.');
-        });
-      };
-
-      p.on('open', () => {
-        if (peer !== p || p.destroyed) return;
-        setSignalStatus('online');
-        connectToHost();
-      });
-
-      p.on('disconnected', () => {
-        if (peer === p && !p.destroyed) {
-          setSignalStatus('reconnecting');
-          try { p.reconnect(); } catch {}
-        }
-      });
-
-      p.on('error', (err) => {
-        if (!settled) {
-          if (err?.type === 'peer-unavailable') {
-            if (unavailableRetries < MAX_UNAVAILABLE_RETRIES && peer === p && !p.destroyed) {
-              unavailableRetries += 1;
-              cleanupTimeout();
-              if (onStatus) onStatus(`Room "${code}" not visible yet — retrying (${unavailableRetries}/${MAX_UNAVAILABLE_RETRIES})…`);
-              setTimeout(() => {
-                if (peer === p && !p.destroyed && !settled) connectToHost();
-              }, 1500);
-              return;
-            }
-            fail(`Room "${code}" could not be found. Make sure the host's phone is showing "Room Live", keep its screen awake & on Emberfall, and double-check the code.`);
-          } else {
-            fail(err?.message || 'Connection failed.');
-          }
+        clearJoinTimers();
+        if (pendingJoinRetries < 4) {
+          pendingJoinTimer = setTimeout(sendJoinAttempt, 2200);
         } else {
-          emit('error', { message: err?.message || 'Network error.' });
+          pendingJoinTimer = setTimeout(() => {
+            if (pendingJoinReject) {
+              const rej = pendingJoinReject;
+              pendingJoinResolve = null;
+              pendingJoinReject = null;
+              leaveRoom();
+              rej(new Error(`Room "${code}" could not be found. Make sure the host's phone is showing "Room Live" and double-check the code.`));
+            }
+          }, 3000);
         }
-      });
+      };
+
+      activeHandlers = {
+        onSelfUid: () => {
+          if (pendingJoinResolve) {
+            pendingJoinRetries = 0;
+            sendJoinAttempt();
+          } else if (!matchStarted) {
+            sendRaw({ type: 'join_req', hero: localHeroDraft });
+          }
+        },
+        onError: () => {
+          if (pendingJoinReject) {
+            const rej = pendingJoinReject;
+            pendingJoinResolve = null;
+            pendingJoinReject = null;
+            clearJoinTimers();
+            leaveRoom();
+            rej(new Error('Could not reach online relay server. Check your internet connection.'));
+          }
+        },
+      };
+
+      openSocket(code, activeHandlers);
     });
   }
 
   function updateLocalHeroDraft(heroDraft) {
+    localHeroDraft = { ...heroDraft };
     if (!isActive() || matchStarted) return;
     if (isHost()) {
       const me = lobbyPlayers.find((p) => p.isHost);
@@ -447,8 +452,8 @@
         me.color = heroDraft.color || me.color;
         broadcastLobby();
       }
-    } else if (hostConn) {
-      sendTo(hostConn, { type: 'update_hero', hero: heroDraft });
+    } else {
+      sendRaw({ type: 'update_hero', hero: heroDraft });
     }
   }
 
@@ -462,28 +467,41 @@
     });
     const me = lobbyPlayers.find((p) => p.isHost);
     if (me) localHeroUid = me.heroUid;
-    broadcastAll({ type: 'game_start', seq, state: stateSnapshot, players: lobbyPlayers });
+    sendRaw({ type: 'game_start', seq, state: stateSnapshot, players: lobbyPlayers });
   }
 
   function broadcastState(stateSnapshot, duelSnapshot = null) {
     if (!isActive() || !matchStarted) return;
     seq += 1;
-    broadcastAll({ type: 'state_sync', seq, state: stateSnapshot, duel: duelSnapshot || null });
+    sendRaw({ type: 'state_sync', seq, state: stateSnapshot, duel: duelSnapshot || null });
   }
 
   function leaveRoom() {
+    intentionalClose = true;
+    clearJoinTimers();
+    if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
+    pendingJoinResolve = null;
+    pendingJoinReject = null;
     releaseWakeLock();
-    if (hostConn) { try { hostConn.close(); } catch {} hostConn = null; }
-    for (const conn of guestConns.values()) { try { conn.close(); } catch {} }
-    guestConns.clear();
-    if (peer) { try { peer.destroy(); } catch {} peer = null; }
+    if (ws && ws.readyState === window.WebSocket.OPEN) {
+      try { ws.send(JSON.stringify({ type: 'player_leave' })); } catch {}
+    }
+    if (ws) {
+      const old = ws;
+      ws = null;
+      try { old.onclose = null; old.onerror = null; old.onmessage = null; old.close(); } catch {}
+    }
+    myPeerId = null;
+    hostPeerId = null;
     mode = null;
     roomCode = null;
     lobbyPlayers = [];
     localHeroUid = null;
+    localHeroDraft = null;
     matchStarted = false;
     seq = 0;
     signalStatus = 'offline';
+    activeHandlers = null;
   }
 
   window.Emberfall.PEER = {
