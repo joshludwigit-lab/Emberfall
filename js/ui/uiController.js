@@ -238,7 +238,7 @@
     if (name === 'play' && renderer) {
       setTimeout(() => {
         renderer.resize();
-        renderer.fitBoardIfNeeded(true);
+        renderer.fitBoardIfNeeded(false);
         renderer.syncVisualPositions(STATE.getAllUnits(), true);
         refreshAllUI();
       }, 30);
@@ -279,6 +279,8 @@
       if (active) renderer.centerOnTile(active.x, active.y);
     });
     $('btn-fit').addEventListener('click', () => renderer.fitBoardIfNeeded(true));
+    $('btn-zoom-in')?.addEventListener('click', () => renderer.zoomBy(1.25));
+    $('btn-zoom-out')?.addEventListener('click', () => renderer.zoomBy(0.8));
     $('pass-banner').addEventListener('click', hidePassBanner);
 
     document.querySelectorAll('.drawer-tab').forEach((btn) => {
@@ -307,7 +309,7 @@
     });
 
     $('modal-root').addEventListener('click', (e) => {
-      if (performance.now() - modalOpenedAt < 450) return; // Ignore delayed synthetic click from the tap that opened the modal
+      if (performance.now() - modalOpenedAt < 550) return; // Ignore delayed synthetic click from the tap that opened the modal
       if (e.target === $('modal-root') && !$('modal-root').dataset.locked) closeModal();
     });
 
@@ -1153,11 +1155,11 @@
       </div>
     `, true);
     $('bc-cancel').addEventListener('click', () => {
-      if (performance.now() - modalOpenedAt < 250) return;
+      if (performance.now() - modalOpenedAt < 500) return;
       closeModal();
     });
     $('bc-yes').addEventListener('click', async () => {
-      if (performance.now() - modalOpenedAt < 250) return;
+      if (performance.now() - modalOpenedAt < 500) return;
       const btn = $('bc-yes');
       if (btn) btn.disabled = true;
       closeModal();

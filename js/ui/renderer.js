@@ -113,6 +113,17 @@
       this.camY = this.viewH / 2 - wy;
     }
 
+    zoomBy(factor) {
+      const cx = this.viewW / 2;
+      const cy = this.viewH / 2;
+      const nextZoom = Math.max(0.28, Math.min(2.2, this.zoom * factor));
+      const wx = (cx - this.camX) / this.zoom;
+      const wy = (cy - this.camY) / this.zoom;
+      this.zoom = nextZoom;
+      this.camX = cx - wx * this.zoom;
+      this.camY = cy - wy * this.zoom;
+    }
+
     screenToWorld(clientX, clientY, viewOverride = null) {
       const rect = this.canvas.getBoundingClientRect();
       const v = viewOverride || this._lastView;
@@ -189,7 +200,16 @@
         if (document.hidden) clearPointers();
       });
 
+      this.canvas.addEventListener('touchend', (e) => {
+        // Kill delayed synthetic click events on iOS/Android so a newly-opened modal can never flash-close
+        if (e.cancelable) e.preventDefault();
+      }, { passive: false });
+
       this.canvas.addEventListener('pointerdown', (e) => {
+        const mr = document.getElementById('modal-root');
+        if (mr && !mr.classList.contains('hidden')) return;
+        const do_ = document.getElementById('duel-overlay');
+        if (do_ && !do_.classList.contains('hidden')) return;
         const now = performance.now();
         // Recover cleanly if a previous pointer never delivered pointerup/pointercancel (e.g. after a modal, duel, or pinch)
         if (e.isPrimary && this.activePointers.size > 0 && (!this.isDragging || (this._lastPointerTs && now - this._lastPointerTs > 1200))) {
