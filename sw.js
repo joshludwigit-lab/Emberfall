@@ -1,4 +1,4 @@
-const CACHE_NAME = 'emberfall-v34';
+const CACHE_NAME = 'emberfall-v36';
 const ASSETS = [
   './',
   './index.html',

@@ -49,6 +49,10 @@
       this.dpr = Math.min(window.devicePixelRatio || 1, 2);
       this.resize();
       window.addEventListener('resize', () => this.resize());
+      if (typeof window.visualViewport !== 'undefined' && window.visualViewport) {
+        window.visualViewport.addEventListener('resize', () => this.resize());
+        window.visualViewport.addEventListener('scroll', () => this.resize());
+      }
       if (typeof ResizeObserver !== 'undefined' && this.canvas.parentElement) {
         this._ro = new ResizeObserver(() => this.resize());
         this._ro.observe(this.canvas.parentElement);
@@ -82,9 +86,9 @@
       const bw = state.floor.width * TILE;
       const bh = state.floor.height * TILE;
       if (force || !this._didFit) {
-        const fitX = (this.viewW - 24) / bw;
-        const fitY = (this.viewH - 24) / bh;
-        this.zoom = Math.max(0.55, Math.min(1.2, Math.min(fitX, fitY)));
+        const fitX = (this.viewW - 16) / bw;
+        const fitY = (this.viewH - 16) / bh;
+        this.zoom = Math.max(0.28, Math.min(1.2, Math.min(fitX, fitY)));
         this.camX = (this.viewW - bw * this.zoom) / 2;
         this.camY = (this.viewH - bh * this.zoom) / 2;
         this._didFit = true;
@@ -98,16 +102,18 @@
       this.camY = this.viewH / 2 - wy;
     }
 
-    screenToWorld(clientX, clientY) {
+    screenToWorld(clientX, clientY, viewOverride = null) {
       const rect = this.canvas.getBoundingClientRect();
-      const v = this._lastView;
-      const useLive = rect.width >= 10 && rect.height >= 10 && (Math.abs(rect.width - this.viewW) > 0.5 || Math.abs(rect.height - this.viewH) > 0.5);
-      if (useLive) this.resize();
-      const camX = (!useLive && v) ? v.camX : this.camX;
-      const camY = (!useLive && v) ? v.camY : this.camY;
-      const zoom = (!useLive && v) ? v.zoom : this.zoom;
-      const sx = clientX - rect.left;
-      const sy = clientY - rect.top;
+      const v = viewOverride || this._lastView;
+      const rw = v ? (v.width || rect.width) : rect.width;
+      const rh = v ? (v.height || rect.height) : rect.height;
+      const rl = v ? v.left : rect.left;
+      const rt = v ? v.top : rect.top;
+      const camX = v ? v.camX : this.camX;
+      const camY = v ? v.camY : this.camY;
+      const zoom = v ? v.zoom : this.zoom;
+      const sx = (clientX - rl) * (rw > 0 ? (this.viewW / rw) : 1);
+      const sy = (clientY - rt) * (rh > 0 ? (this.viewH / rh) : 1);
       return {
         wx: (sx - camX) / zoom,
         wy: (sy - camY) / zoom,
@@ -115,14 +121,25 @@
       };
     }
 
-    screenToTile(clientX, clientY) {
-      const { wx, wy, zoom } = this.screenToWorld(clientX, clientY);
+    screenToTile(clientX, clientY, viewOverride = null) {
+      const { wx, wy, zoom } = this.screenToWorld(clientX, clientY, viewOverride);
       return { x: Math.floor(wx / TILE), y: Math.floor(wy / TILE), wx, wy, zoom };
     }
 
-    findUnitAtWorld(wx, wy, minScreenPx = 22, filterFn = null) {
+    findUnitAtWorld(wx, wy, minScreenPx = 18, filterFn = null) {
       const zoom = this._lastView ? this._lastView.zoom : this.zoom;
+      const tilePx = TILE * Math.max(0.25, zoom);
       const units = window.Emberfall.STATE.getAllUnits();
+      const tappedX = Math.floor(wx / TILE);
+      const tappedY = Math.floor(wy / TILE);
+      // Always prefer a unit standing on the exact tapped tile first
+      for (const u of units) {
+        if (!window.Emberfall.ENGINE.isAlive(u)) continue;
+        if (filterFn && !filterFn(u)) continue;
+        if (u.x === tappedX && u.y === tappedY) return u;
+      }
+      // Cap fallback snap radius relative to actual tile size so zoomed-out mobile taps never grab a neighbor 2 tiles away
+      const cappedPx = Math.min(minScreenPx, tilePx * 0.68);
       let best = null;
       let bestDist = Infinity;
       for (const u of units) {
@@ -132,7 +149,7 @@
         const cx = (vp.x + 0.5) * TILE;
         const cy = (vp.y + 0.5) * TILE;
         const baseR = u.isBoss ? 22 : (u.tier === 'purple' ? 19 : 16);
-        const hitRadius = Math.max(baseR + 6, minScreenPx / Math.max(0.25, zoom));
+        const hitRadius = Math.max(baseR, cappedPx / Math.max(0.25, zoom));
         const d = Math.hypot(wx - cx, wy - cy);
         if (d <= hitRadius && d < bestDist) {
           bestDist = d;
@@ -181,6 +198,7 @@
           this.isDragging = true;
           this.dragMoved = false;
           this.dragStart = { x: e.clientX, y: e.clientY };
+          this.dragStartView = this._lastView ? { ...this._lastView } : null;
           this.camStart = { x: this.camX, y: this.camY };
         }
       });
@@ -197,7 +215,7 @@
             const rect = this.canvas.getBoundingClientRect();
             const mx = (pts[0].x + pts[1].x) / 2 - rect.left;
             const my = (pts[0].y + pts[1].y) / 2 - rect.top;
-            const nextZoom = Math.max(0.45, Math.min(2.2, this.zoom * (d / this.pinchDist)));
+            const nextZoom = Math.max(0.28, Math.min(2.2, this.zoom * (d / this.pinchDist)));
             const wx = (mx - this.camX) / this.zoom;
             const wy = (my - this.camY) / this.zoom;
             this.zoom = nextZoom;
@@ -211,7 +229,7 @@
         if (this.isDragging && e.pointerId === this.downPointerId) {
           const dx = e.clientX - this.dragStart.x;
           const dy = e.clientY - this.dragStart.y;
-          const dragThreshold = (e.pointerType === 'touch' || e.pointerType === 'pen') ? 14 : 8;
+          const dragThreshold = (e.pointerType === 'touch' || e.pointerType === 'pen') ? 10 : 6;
           if (Math.hypot(dx, dy) > dragThreshold) {
             this.dragMoved = true;
             this.camX = this.camStart.x + dx;
@@ -250,7 +268,8 @@
           const rect = this.canvas.getBoundingClientRect();
           const insideCanvas = tapX >= rect.left && tapX <= rect.right && tapY >= rect.top && tapY <= rect.bottom;
           if (e.target === this.canvas || insideCanvas) {
-            const tile = this.screenToTile(tapX, tapY);
+            const tile = this.screenToTile(tapX, tapY, this.dragStartView || null);
+            this.dragStartView = null;
             if (this.cb.onClickTile) this.cb.onClickTile(tile);
           }
         }
@@ -365,7 +384,7 @@
       if (this.viewW < 10 || this.viewH < 10) return;
       const ctx = this.ctx;
       ctx.save();
-      ctx.scale(this.canvas.width / this.viewW, this.canvas.height / this.viewH);
+      ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
       ctx.fillStyle = '#09080d';
       ctx.fillRect(0, 0, this.viewW, this.viewH);
 
@@ -373,7 +392,7 @@
 
       const sx = this.shake > 0 ? (Math.random() - 0.5) * this.shake : 0;
       const sy = this.shake > 0 ? (Math.random() - 0.5) * this.shake : 0;
-      this._lastView = { left: rect.left, top: rect.top, camX: this.camX, camY: this.camY, zoom: this.zoom };
+      this._lastView = { left: rect.left, top: rect.top, width: rect.width, height: rect.height, camX: this.camX, camY: this.camY, zoom: this.zoom };
       ctx.translate(this.camX + sx, this.camY + sy);
       ctx.scale(this.zoom, this.zoom);
 

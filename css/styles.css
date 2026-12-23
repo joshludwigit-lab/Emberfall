@@ -563,6 +563,9 @@ input:focus, select:focus {
   height: 100%;
   cursor: crosshair;
   touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 .hover-chip {

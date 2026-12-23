@@ -9,11 +9,32 @@
     path: '/',
     secure: true,
     config: {
+      iceCandidatePoolSize: 2,
       iceServers: [
         { urls: 'stun:stun.l.google.com:19302' },
         { urls: 'stun:stun1.l.google.com:19302' },
-        { urls: 'stun:stun2.l.google.com:19302' },
         { urls: 'stun:stun.cloudflare.com:3478' },
+        { urls: 'stun:openrelay.metered.ca:80' },
+        {
+          urls: 'turn:openrelay.metered.ca:80',
+          username: 'openrelayproject',
+          credential: 'openrelayproject',
+        },
+        {
+          urls: 'turn:openrelay.metered.ca:443',
+          username: 'openrelayproject',
+          credential: 'openrelayproject',
+        },
+        {
+          urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+          username: 'openrelayproject',
+          credential: 'openrelayproject',
+        },
+        {
+          urls: 'turns:openrelay.metered.ca:443?transport=tcp',
+          username: 'openrelayproject',
+          credential: 'openrelayproject',
+        },
       ],
     },
   };
@@ -342,10 +363,25 @@
         if (onStatus) onStatus(unavailableRetries > 0 ? `Searching for room "${code}"… (retry ${unavailableRetries}/${MAX_UNAVAILABLE_RETRIES})` : `Joining room "${code}"…`);
         const conn = p.connect(`${PEER_PREFIX}${code}`, { reliable: true, serialization: 'json' });
         hostConn = conn;
+        let lastIceState = '';
+        const watchIce = () => {
+          const pc = conn.peerConnection;
+          if (!pc) return;
+          pc.addEventListener('iceconnectionstatechange', () => {
+            lastIceState = pc.iceConnectionState || '';
+            if (!settled && onStatus) {
+              if (lastIceState === 'checking') onStatus(`Connecting to room "${code}"… (relaying via ICE)`);
+              else if (lastIceState === 'connected' || lastIceState === 'completed') onStatus(`Opening room "${code}" channel…`);
+              else if (lastIceState === 'failed') onStatus(`Direct/relay connection failed — retrying…`);
+            }
+          });
+        };
+        setTimeout(watchIce, 50);
         cleanupTimeout();
         timeout = setTimeout(() => {
-          fail(`Connection to room "${code}" timed out. Keep the host's Emberfall tab open on-screen, or put both phones on the same Wi-Fi and try again.`);
-        }, 20000);
+          const iceNote = lastIceState ? ` [ICE: ${lastIceState}]` : '';
+          fail(`Connection to room "${code}" timed out${iceNote}. Try toggling Wi-Fi off/on, disabling VPN/Private Relay, or hosting from another device.`);
+        }, 25000);
 
         conn.on('open', () => {
           cleanupTimeout();
