@@ -56,7 +56,7 @@
     }
 
     resize() {
-      const rect = this.canvas.parentElement.getBoundingClientRect();
+      const rect = this.canvas.getBoundingClientRect();
       if (rect.width < 10 || rect.height < 10) return; // Hidden screen — wait until visible!
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const prevW = this.viewW || 0;
@@ -98,16 +98,48 @@
       this.camY = this.viewH / 2 - wy;
     }
 
-    screenToTile(clientX, clientY) {
+    screenToWorld(clientX, clientY) {
       const rect = this.canvas.getBoundingClientRect();
-      if (rect.width >= 10 && rect.height >= 10 && (Math.abs(rect.width - this.viewW) > 0.5 || Math.abs(rect.height - this.viewH) > 0.5)) {
-        this.resize();
-      }
+      const v = this._lastView;
+      const useLive = rect.width >= 10 && rect.height >= 10 && (Math.abs(rect.width - this.viewW) > 0.5 || Math.abs(rect.height - this.viewH) > 0.5);
+      if (useLive) this.resize();
+      const camX = (!useLive && v) ? v.camX : this.camX;
+      const camY = (!useLive && v) ? v.camY : this.camY;
+      const zoom = (!useLive && v) ? v.zoom : this.zoom;
       const sx = clientX - rect.left;
       const sy = clientY - rect.top;
-      const wx = (sx - this.camX) / this.zoom;
-      const wy = (sy - this.camY) / this.zoom;
-      return { x: Math.floor(wx / TILE), y: Math.floor(wy / TILE) };
+      return {
+        wx: (sx - camX) / zoom,
+        wy: (sy - camY) / zoom,
+        zoom,
+      };
+    }
+
+    screenToTile(clientX, clientY) {
+      const { wx, wy, zoom } = this.screenToWorld(clientX, clientY);
+      return { x: Math.floor(wx / TILE), y: Math.floor(wy / TILE), wx, wy, zoom };
+    }
+
+    findUnitAtWorld(wx, wy, minScreenPx = 22, filterFn = null) {
+      const zoom = this._lastView ? this._lastView.zoom : this.zoom;
+      const units = window.Emberfall.STATE.getAllUnits();
+      let best = null;
+      let bestDist = Infinity;
+      for (const u of units) {
+        if (!window.Emberfall.ENGINE.isAlive(u)) continue;
+        if (filterFn && !filterFn(u)) continue;
+        const vp = this.visualPos[u.uid] || { x: u.x, y: u.y };
+        const cx = (vp.x + 0.5) * TILE;
+        const cy = (vp.y + 0.5) * TILE;
+        const baseR = u.isBoss ? 22 : (u.tier === 'purple' ? 19 : 16);
+        const hitRadius = Math.max(baseR + 6, minScreenPx / Math.max(0.25, zoom));
+        const d = Math.hypot(wx - cx, wy - cy);
+        if (d <= hitRadius && d < bestDist) {
+          bestDist = d;
+          best = u;
+        }
+      }
+      return best;
     }
 
     bindEvents() {
@@ -212,10 +244,13 @@
         this.downPointerId = null;
         const isPrimaryTap = e.pointerType === 'touch' || e.pointerType === 'pen' || e.button === 0 || e.button === -1;
         if (!wasDrag && isPrimaryTap) {
+          // Use touch-down coordinate (dragStart) so thumb roll during lift-off never shifts the tapped tile!
+          const tapX = this.dragStart ? this.dragStart.x : e.clientX;
+          const tapY = this.dragStart ? this.dragStart.y : e.clientY;
           const rect = this.canvas.getBoundingClientRect();
-          const insideCanvas = e.clientX >= rect.left && e.clientX <= rect.right && e.clientY >= rect.top && e.clientY <= rect.bottom;
+          const insideCanvas = tapX >= rect.left && tapX <= rect.right && tapY >= rect.top && tapY <= rect.bottom;
           if (e.target === this.canvas || insideCanvas) {
-            const tile = this.screenToTile(e.clientX, e.clientY);
+            const tile = this.screenToTile(tapX, tapY);
             if (this.cb.onClickTile) this.cb.onClickTile(tile);
           }
         }
@@ -338,6 +373,7 @@
 
       const sx = this.shake > 0 ? (Math.random() - 0.5) * this.shake : 0;
       const sy = this.shake > 0 ? (Math.random() - 0.5) * this.shake : 0;
+      this._lastView = { left: rect.left, top: rect.top, camX: this.camX, camY: this.camY, zoom: this.zoom };
       ctx.translate(this.camX + sx, this.camY + sy);
       ctx.scale(this.zoom, this.zoom);
 

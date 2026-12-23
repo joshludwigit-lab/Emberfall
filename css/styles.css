@@ -1448,6 +1448,153 @@ button.duel-ab-item:disabled {
   background: rgba(239, 68, 68, 0.14);
 }
 
+.victory-loot-modal {
+  width: min(640px, 94vw);
+  max-height: 88vh;
+  margin: auto;
+  padding: 22px 24px 20px;
+  border-radius: 16px;
+  border: 2px solid var(--gold);
+  background: radial-gradient(circle at top, rgba(250, 204, 21, 0.14), rgba(18, 15, 28, 0.97) 52%);
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.72), 0 0 36px rgba(250, 204, 21, 0.18);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow-y: auto;
+}
+
+.victory-loot-header {
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+
+.victory-loot-title {
+  font-family: var(--font-display);
+  font-size: clamp(22px, 3.2vw, 28px);
+  color: var(--gold-bright);
+  letter-spacing: 0.4px;
+}
+
+.victory-loot-sub {
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.victory-loot-gold {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(250, 204, 21, 0.5);
+  background: rgba(250, 204, 21, 0.12);
+  color: #fde68a;
+  font-size: 15px;
+  font-weight: 700;
+  margin-top: 2px;
+}
+
+.victory-loot-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 10px;
+}
+
+.victory-loot-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 12px 13px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.victory-loot-card.equippable {
+  border-color: rgba(74, 222, 128, 0.48);
+  background: rgba(74, 222, 128, 0.06);
+}
+
+.victory-loot-card.equipped {
+  border-color: rgba(74, 222, 128, 0.85);
+  background: rgba(74, 222, 128, 0.14);
+}
+
+.victory-loot-card-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.victory-loot-name {
+  font-size: 14.5px;
+  font-weight: 700;
+  line-height: 1.25;
+}
+
+.victory-loot-desc {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.victory-loot-footer {
+  margin-top: auto;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+.victory-loot-compare {
+  font-size: 11px;
+  color: var(--text-muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.victory-loot-empty {
+  text-align: center;
+  padding: 16px 12px;
+  border-radius: 10px;
+  border: 1px dashed rgba(255, 255, 255, 0.16);
+  color: var(--text-muted);
+  font-size: 13px;
+}
+
+.victory-loot-actions {
+  display: flex;
+  justify-content: center;
+  padding-top: 4px;
+}
+
+.victory-loot-actions .btn {
+  min-width: 200px;
+  padding: 11px 22px;
+  font-size: 15px;
+}
+
+@media (max-width: 640px) {
+  .victory-loot-modal {
+    width: 96vw;
+    padding: 16px 14px;
+    border-radius: 14px;
+  }
+  .victory-loot-grid {
+    grid-template-columns: 1fr;
+  }
+  .victory-loot-actions .btn {
+    width: 100%;
+  }
+}
+
 @media (max-width: 980px) {
   .creator-body { grid-template-columns: 1fr; }
   .camp-grid { grid-template-columns: 1fr; }

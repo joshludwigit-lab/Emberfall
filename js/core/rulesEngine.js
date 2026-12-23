@@ -33,7 +33,7 @@
 
   function getWeapon(unit) {
     if (unit.team === 'enemy') return unit.attack;
-    return getItemData(unit.equipment && unit.equipment.weapon) || RULES.ITEMS.oak_staff;
+    return getItemData(unit.equipment && unit.equipment.weapon) || { id: 'unarmed', name: 'Unarmed Strike', slot: 'weapon', kind: 'melee', damage: '1d4', flatDamage: 1, range: 1 };
   }
 
   function getClassGearSlots(classId) {
@@ -208,7 +208,7 @@
   }
 
   function generateClassShopItems(classId, count = 6) {
-    const basePotionIds = new Set(['healing_potion', ...Object.values(RULES.CLASS_POTIONS || {})]);
+    const basePotionIds = new Set(['healing_potion', 'teleport_potion', ...Object.values(RULES.CLASS_POTIONS || {})]);
     const rarityW = { uncommon: 6, rare: 4, epic: 2, legendary: 1 };
     const candidates = RULES.SHOP_STOCK
       .map((s) => RULES.ITEMS[s.id])
@@ -289,14 +289,14 @@
       const r = rankMap[item.rarity] ?? 0;
       if (r < minRank) minRank = r;
     }
-    if (minRank >= 3) return { hp: 20, dmg: 8, label: 'Purple' };
-    if (minRank === 2) return { hp: 15, dmg: 6, label: 'Blue' };
-    return { hp: 10, dmg: 4, label: minRank === 1 ? 'Green' : 'Base' };
+    if (minRank >= 3) return { hp: 20, dmg: 3, label: 'Purple' };
+    if (minRank === 2) return { hp: 15, dmg: 3, label: 'Blue' };
+    return { hp: 10, dmg: 3, label: minRank === 1 ? 'Green' : 'Base' };
   }
 
   function getWizardMaxMagicArmor(hero) {
     if (!hero || hero.team !== 'player' || hero.classId !== 'wizard') return 0;
-    return Math.ceil((hero.maxHp || 1) / 2);
+    return Math.ceil((hero.maxHp || 1) / 3);
   }
 
   function getHolyArmorMax(hero) {
@@ -336,6 +336,10 @@
     if (Array.isArray(unit.burnStacks) && unit.burnStacks.length > 0) {
       removed += unit.burnStacks.length;
       unit.burnStacks = [];
+    }
+    if (Array.isArray(unit.bleedStacks) && unit.bleedStacks.length > 0) {
+      removed += unit.bleedStacks.length;
+      unit.bleedStacks = [];
     }
     return removed;
   }
@@ -793,14 +797,19 @@
   }
 
   // ==================== DAMAGE, DEATH, RESPAWN, VICTORY ====================
-  function countEquippedEpics(hero) {
+  function countEquippedAtLeast(hero, minRank) {
     if (!hero || hero.team !== 'player' || !hero.equipment) return 0;
+    const rankMap = { common: 0, uncommon: 1, rare: 2, epic: 3, legendary: 3 };
     let count = 0;
-    for (const slot of ['weapon', 'armor', 'helmet', 'boots', 'gloves', 'amulet', 'ring', 'shield']) {
+    for (const slot of getClassGearSlots(hero.classId)) {
       const d = getItemData(hero.equipment[slot]);
-      if (d && (d.rarity === 'epic' || d.rarity === 'legendary')) count += 1;
+      if (d && (rankMap[d.rarity] ?? 0) >= minRank) count += 1;
     }
     return count;
+  }
+
+  function countEquippedEpics(hero) {
+    return countEquippedAtLeast(hero, 3);
   }
 
   function hasEquipFlag(hero, flag) {
@@ -814,7 +823,7 @@
 
   function applyDamage(state, target, amount, attacker = null, opts = {}) {
     let dmg = Math.max(0, Math.floor(amount));
-    // Malakor's Arcane Shield: scales damage taken by equipped Epics (still beatable under 2 epics, brutal without 3!)
+    // Malakor's Arcane Shield: scales damage taken by equipped Epics (always deals at least 1 dmg!)
     if (dmg > 0 && target && (target.isBoss || target.archetype === 'evil_wizard') && attacker && attacker.team === 'player') {
       const have = countEquippedEpics(attacker);
       if (have < 3) {
@@ -822,6 +831,29 @@
         const before = dmg;
         dmg = Math.max(1, Math.ceil(dmg * mult));
         STATE.addLog(`🛡 Malakor's Arcane Shield reduces ${attacker.name}'s dmg to ${Math.round(mult * 100)}% (${before} → ${dmg}; ${have}/3 Epics equipped).`, 'spell');
+      }
+    }
+    // Soft Tier Armor for Blue & Purple monsters: players can always deal damage (min 1),
+    // but fighting with only 1 piece of lower-tier gear scales damage down significantly!
+    if (dmg > 0 && target && target.team === 'enemy' && !target.isBoss && attacker && attacker.team === 'player') {
+      if (target.tier === 'blue') {
+        const bluePlus = countEquippedAtLeast(attacker, 2);
+        const greenPlus = countEquippedAtLeast(attacker, 1);
+        if (bluePlus === 0 && greenPlus < 3) {
+          const mult = greenPlus === 2 ? 0.8 : (greenPlus === 1 ? 0.55 : 0.4);
+          const before = dmg;
+          dmg = Math.max(1, Math.ceil(dmg * mult));
+          STATE.addLog(`🛡 ${target.name}'s Rare Armor reduces ${attacker.name}'s dmg to ${Math.round(mult * 100)}% (${before} → ${dmg}; ${greenPlus}/3 Green+ gear).`, 'spell');
+        }
+      } else if (target.tier === 'purple') {
+        const purplePlus = countEquippedAtLeast(attacker, 3);
+        const bluePlus = countEquippedAtLeast(attacker, 2);
+        if (purplePlus === 0 && bluePlus < 3) {
+          const mult = bluePlus === 2 ? 0.8 : (bluePlus === 1 ? 0.55 : 0.4);
+          const before = dmg;
+          dmg = Math.max(1, Math.ceil(dmg * mult));
+          STATE.addLog(`🛡 ${target.name}'s Epic Armor reduces ${attacker.name}'s dmg to ${Math.round(mult * 100)}% (${before} → ${dmg}; ${bluePlus}/3 Blue+ gear).`, 'spell');
+        }
       }
     }
     // Brawler's Boots: all attacks do +25% more damage!
@@ -921,10 +953,19 @@
       STATE.addLog(`👁 Malice! ${attacker.name} deals ${recoil} damage (${Math.round(rPct * 100)}%) to itself!`, 'spell');
       applyDamage(state, attacker, recoil, null);
     }
-    if (dmg > 0 && hasStatus(target, 'blocking')) {
-      removeStatus(target, 'blocking');
-      STATE.addLog(`🛡 ${target.name}’s Shield Block absorbs ALL ${dmg} damage!`, 'spell');
-      return 0;
+    // Fighter Shield Block: absorbs damage from Shield Armor bar before HP (excess spills over!)
+    if (dmg > 0 && hasStatus(target, 'blocking') && (target.shieldArmor || 0) > 0) {
+      const absorbed = Math.min(target.shieldArmor, dmg);
+      target.shieldArmor -= absorbed;
+      dmg -= absorbed;
+      if (target.shieldArmor <= 0) {
+        target.shieldArmor = 0;
+        removeStatus(target, 'blocking');
+        STATE.addLog(`🛡 ${target.name}’s Shield Block absorbs ${absorbed} dmg and SHATTERS!${dmg > 0 ? ` (${dmg} dmg spills to HP!)` : ''}`, 'spell');
+      } else {
+        STATE.addLog(`🛡 ${target.name}’s Shield Block absorbs ${absorbed} dmg (${target.shieldArmor}/${target.maxShieldArmor || target.maxStamina || absorbed} left)!`, 'spell');
+      }
+      if (dmg <= 0) return 0;
     }
     // Summoned Wolf companion(s) intercept incoming attacker damage for the Hunter
     if (dmg > 0 && attacker && target.team === 'player' && Array.isArray(target.wolves) && target.wolves.length > 0) {
@@ -1051,7 +1092,7 @@
         killer.monsterKills += 1;
         state.winnerUid = killer.uid;
       }
-      state.lastKillLoot = { name: enemy.name, gold: 300, items: [], autoLooted: true, isBoss: true };
+      state.lastKillLoot = { name: enemy.name, gold: 300, items: [], itemEntries: [], autoLooted: true, isBoss: true };
       state.screen = 'victory';
       return;
     }
@@ -1065,10 +1106,14 @@
     const drop = spawnLootDrop(state, enemy.x, enemy.y, loot.gold, loot.items, enemy.tier, `${enemy.name}’s Loot`);
     const itemNames = loot.items.map((id) => RULES.ITEMS[id]?.name || id);
     const autoLooted = !!(killer && killer.team === 'player' && distChebyshev(killer.x, killer.y, enemy.x, enemy.y) <= 1);
+    let itemEntries = [];
     if (autoLooted) {
+      const prevLen = (killer.inventory || []).length;
       collectLootAt(state, killer, enemy.x, enemy.y);
+      itemEntries = (killer.inventory || []).slice(prevLen).map((it) => ({ uid: it.uid, id: it.id }));
       STATE.addLog(`${killer.name} defeated ${enemy.name}! Loot auto-collected.`, 'loot');
     } else {
+      itemEntries = loot.items.map((id) => ({ uid: null, id }));
       STATE.addLog(
         `${enemy.name} fell! Dropped ${loot.gold}g${itemNames.length ? ` + ${itemNames.join(', ')}` : ''} at (${enemy.x},${enemy.y}) — first to grab keeps it!`,
         'loot'
@@ -1080,6 +1125,7 @@
       tier: enemy.tier,
       gold: loot.gold,
       items: itemNames,
+      itemEntries,
       autoLooted,
       isBoss: false,
     };
@@ -1147,13 +1193,17 @@
       // PvP victory: gold and loot go DIRECTLY into the winning player's inventory!
       killer.playerKills = (killer.playerKills || 0) + 1;
       killer.gold += droppedGold;
+      const gainedEntries = [];
       for (const itemId of droppedItemIds) {
-        killer.inventory.push({ uid: STATE.uid('itm'), id: itemId });
+        const entry = { uid: STATE.uid('itm'), id: itemId };
+        killer.inventory.push(entry);
+        gainedEntries.push({ uid: entry.uid, id: entry.id });
       }
       state.lastKillLoot = {
         name: victim.name,
         gold: droppedGold,
         items: droppedItemNames,
+        itemEntries: gainedEntries,
         autoLooted: true,
         isBoss: false,
         isPvp: true,
@@ -1354,11 +1404,8 @@
   function restoreActiveResource(hero, amount = 2) {
     if (!hero || hero.team !== 'player' || amount <= 0) return { amount: 0, label: '' };
     if (hero.usesStamina) return { amount: restoreStamina(hero, amount + getEquipBonus(hero, 'extraStaminaPerTurn')), label: 'STM' };
-    if (hero.usesSpirit) return { amount: restoreSpirit(hero, amount), label: 'SPR' };
-    if (hero.usesMana) return { amount: restoreMana(hero, amount), label: 'MP' };
     if (hero.usesDex) return { amount: restoreDex(hero, amount), label: 'DEX' };
-    if (hero.usesCorruption) return { amount: restoreCorruption(hero, amount), label: 'COR' };
-    if (hero.usesFocus) return { amount: restoreFocus(hero, amount), label: 'FOC' };
+    // Mana, Spirit, Focus, and Corruption do not auto-restore (must rest at an Inn).
     return { amount: 0, label: '' };
   }
 
@@ -1418,6 +1465,12 @@
         applyDamage(state, unit, stackDmg);
         events.push({ unit, text: `-${stackDmg} 🔥`, color: '#f97316' });
       }
+      if (Array.isArray(unit.bleedStacks) && unit.bleedStacks.length > 0 && unit.hp > 0) {
+        const bleedDmg = unit.bleedStacks.reduce((s, b) => s + (b.dmg || 1), 0);
+        unit.bleedStacks = unit.bleedStacks.map((b) => ({ ...b, turns: b.turns - 1 })).filter((b) => b.turns > 0);
+        applyDamage(state, unit, bleedDmg);
+        events.push({ unit, text: `-${bleedDmg} 🩸`, color: '#e11d48' });
+      }
       if (hasStatus(unit, 'burning') && unit.hp > 0) {
         const bSt = getStatus(unit, 'burning');
         const dmg = bSt?.dmgPerTurn !== undefined ? bSt.dmgPerTurn : DICE.rollDice('1d4').total;
@@ -1437,6 +1490,7 @@
     }
 
     unit.statuses = (unit.statuses || []).map((s) => ((s.id === 'crippled' || s.id === 'malice' || s.id === 'rogue_dodge' || s.id === 'battle_rage') ? s : { ...s, duration: s.duration - 1 })).filter((s) => s.duration > 0);
+    if (!hasStatus(unit, 'blocking') && (unit.shieldArmor || 0) > 0) unit.shieldArmor = 0;
     return events;
   }
 
@@ -1449,16 +1503,11 @@
         enemy.hp = Math.min(enemy.maxHp, enemy.hp + heal);
       }
     }
-    // Every OTHER player recovers 25% of max HP and 25% of their resource pool
+    // Every OTHER player recovers 25% of Stamina and Dexterity only (HP, Mana, Spirit, Focus, Corruption do not auto-restore)
     for (const p of state.party || []) {
       if (p.uid === endingPlayer.uid || p.needsRespawn || p.hp <= 0) continue;
-      if (p.hp < p.maxHp) p.hp = Math.min(p.maxHp, p.hp + Math.ceil(p.maxHp * 0.25));
       if (p.usesStamina && p.stamina < p.maxStamina) p.stamina = Math.min(p.maxStamina, p.stamina + Math.ceil(p.maxStamina * 0.25));
-      if (p.usesSpirit && p.spirit < p.maxSpirit) p.spirit = Math.min(p.maxSpirit, p.spirit + Math.ceil(p.maxSpirit * 0.25));
-      if (p.usesMana && p.mana < p.maxMana) p.mana = Math.min(p.maxMana, p.mana + Math.ceil(p.maxMana * 0.25));
       if (p.usesDex && p.dex < p.maxDex) p.dex = Math.min(p.maxDex, p.dex + Math.ceil(p.maxDex * 0.25));
-      if (p.usesCorruption && p.corruption < p.maxCorruption) p.corruption = Math.min(p.maxCorruption, p.corruption + Math.ceil(p.maxCorruption * 0.25));
-      if (p.usesFocus && p.focus < p.maxFocus) p.focus = Math.min(p.maxFocus, p.focus + Math.ceil(p.maxFocus * 0.25));
     }
   }
 
@@ -1503,12 +1552,14 @@
       tickShopPotionRestock(endingUnit);
       applyTurnEndRecovery(state, endingUnit);
     }
+    let roundEnded = false;
     let guard = 0;
     while (guard++ < state.initiativeOrder.length + 4) {
       state.turnIndex += 1;
       if (state.turnIndex >= state.initiativeOrder.length) {
         state.turnIndex = 0;
         state.round += 1;
+        roundEnded = true;
         STATE.addLog(`— Round ${state.round} —`, 'system');
         if (state.round % 2 === 0) respawnMissingMonsters(state);
       }
@@ -1516,7 +1567,7 @@
       if (!next) continue;
       if (next.team === 'enemy' && next.hp <= 0) continue;
       const events = prepareUnitTurn(state, next);
-      return { unit: next, events };
+      return { unit: next, events, roundEnded };
     }
     return null;
   }

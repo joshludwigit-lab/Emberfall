@@ -119,12 +119,12 @@
       skillBonuses: { sleight: 4, perception: 2 },
       spellSlotsByLevel: { 1: {}, 2: {}, 3: {}, 4: {}, 5: {}, 6: {} },
       abilitiesByLevel: {
-        1: ['rogue_quick_jab', 'rogue_cripple', 'rogue_blade_flurry', 'rogue_dodge'],
-        2: ['rogue_quick_jab', 'rogue_cripple', 'rogue_blade_flurry', 'rogue_dodge'],
-        3: ['rogue_quick_jab', 'rogue_cripple', 'rogue_blade_flurry', 'rogue_dodge'],
-        4: ['rogue_quick_jab', 'rogue_cripple', 'rogue_blade_flurry', 'rogue_dodge'],
-        5: ['rogue_quick_jab', 'rogue_cripple', 'rogue_blade_flurry', 'rogue_dodge'],
-        6: ['rogue_quick_jab', 'rogue_cripple', 'rogue_blade_flurry', 'rogue_dodge'],
+        1: ['rogue_quick_jab', 'rogue_cripple', 'rogue_dodge', 'rogue_blade_flurry'],
+        2: ['rogue_quick_jab', 'rogue_cripple', 'rogue_dodge', 'rogue_blade_flurry'],
+        3: ['rogue_quick_jab', 'rogue_cripple', 'rogue_dodge', 'rogue_blade_flurry'],
+        4: ['rogue_quick_jab', 'rogue_cripple', 'rogue_dodge', 'rogue_blade_flurry'],
+        5: ['rogue_quick_jab', 'rogue_cripple', 'rogue_dodge', 'rogue_blade_flurry'],
+        6: ['rogue_quick_jab', 'rogue_cripple', 'rogue_dodge', 'rogue_blade_flurry'],
       },
       desc: 'Starts with 18 HP (+1 Cloak) and 9 Dexterity (+1 Cloak, +1 Leather Boots).',
     },
@@ -135,7 +135,7 @@
       color: '#60a5fa',
       icon: '✦',
       hitDie: 6,
-      fixedBaseHp: 20, // 20 starting HP (balanced survivability)
+      fixedBaseHp: 15, // 15 starting HP
       usesMana: true,
       baseMana: 7, // 7 base Mana (+2 Robe +2 Staff +1 Ring = 12 Mana!)
       manaRegen: 0, // Strictly subtracted from Mana pool
@@ -150,14 +150,14 @@
       isCaster: false,
       spellSlotsByLevel: { 1: {}, 2: {}, 3: {}, 4: {}, 5: {}, 6: {} },
       abilitiesByLevel: {
-        1: ['wizard_bolt', 'wizard_fireball', 'ring_slot_ability', 'wizard_portal', 'wizard_magic_armor'],
-        2: ['wizard_bolt', 'wizard_fireball', 'ring_slot_ability', 'wizard_portal', 'wizard_magic_armor'],
-        3: ['wizard_bolt', 'wizard_fireball', 'ring_slot_ability', 'wizard_portal', 'wizard_magic_armor'],
-        4: ['wizard_bolt', 'wizard_fireball', 'ring_slot_ability', 'wizard_portal', 'wizard_magic_armor'],
-        5: ['wizard_bolt', 'wizard_fireball', 'ring_slot_ability', 'wizard_portal', 'wizard_magic_armor'],
-        6: ['wizard_bolt', 'wizard_fireball', 'ring_slot_ability', 'wizard_portal', 'wizard_magic_armor'],
+        1: ['wizard_bolt', 'wizard_fireball', 'ring_slot_ability', 'wizard_magic_armor', 'wizard_portal'],
+        2: ['wizard_bolt', 'wizard_fireball', 'ring_slot_ability', 'wizard_magic_armor', 'wizard_portal'],
+        3: ['wizard_bolt', 'wizard_fireball', 'ring_slot_ability', 'wizard_magic_armor', 'wizard_portal'],
+        4: ['wizard_bolt', 'wizard_fireball', 'ring_slot_ability', 'wizard_magic_armor', 'wizard_portal'],
+        5: ['wizard_bolt', 'wizard_fireball', 'ring_slot_ability', 'wizard_magic_armor', 'wizard_portal'],
+        6: ['wizard_bolt', 'wizard_fireball', 'ring_slot_ability', 'wizard_magic_armor', 'wizard_portal'],
       },
-      desc: 'Starts with 17 HP & 7 Mana (+2 Robe, +2 Staff, +1 Ring). Ability 3 comes from your equipped Ring!',
+      desc: 'Starts with 15 HP & 7 Mana (+2 Robe, +2 Staff, +1 Ring). Ability 3 comes from your equipped Ring!',
     },
     necromancer: {
       id: 'necromancer',
@@ -241,12 +241,12 @@
       isCaster: false,
       spellSlotsByLevel: { 1: {}, 2: {}, 3: {}, 4: {}, 5: {}, 6: {} },
       abilitiesByLevel: {
-        1: ['hunter_fire_bow', 'hunter_focused_shot', 'hunter_tracking_shot', 'hunter_summon_wolf'],
-        2: ['hunter_fire_bow', 'hunter_focused_shot', 'hunter_tracking_shot', 'hunter_summon_wolf'],
-        3: ['hunter_fire_bow', 'hunter_focused_shot', 'hunter_tracking_shot', 'hunter_summon_wolf'],
-        4: ['hunter_fire_bow', 'hunter_focused_shot', 'hunter_tracking_shot', 'hunter_summon_wolf'],
-        5: ['hunter_fire_bow', 'hunter_focused_shot', 'hunter_tracking_shot', 'hunter_summon_wolf'],
-        6: ['hunter_fire_bow', 'hunter_focused_shot', 'hunter_tracking_shot', 'hunter_summon_wolf'],
+        1: ['hunter_fire_bow', 'hunter_tracking_shot', 'hunter_focused_shot', 'hunter_summon_wolf'],
+        2: ['hunter_fire_bow', 'hunter_tracking_shot', 'hunter_focused_shot', 'hunter_summon_wolf'],
+        3: ['hunter_fire_bow', 'hunter_tracking_shot', 'hunter_focused_shot', 'hunter_summon_wolf'],
+        4: ['hunter_fire_bow', 'hunter_tracking_shot', 'hunter_focused_shot', 'hunter_summon_wolf'],
+        5: ['hunter_fire_bow', 'hunter_tracking_shot', 'hunter_focused_shot', 'hunter_summon_wolf'],
+        6: ['hunter_fire_bow', 'hunter_tracking_shot', 'hunter_focused_shot', 'hunter_summon_wolf'],
       },
       desc: 'Starts with 20 HP & 12 Focus. Shares green/blue cloaks & boots with Rogue (boosts Focus).',
     },
@@ -294,26 +294,6 @@
       damage: '20', flatDamage: 20, bonusStamina: -5, range: 1, value: 275, icon: '🦴',
       desc: 'Fighter • 20 base dmg, -5 Max Stamina.',
     },
-    longsword: {
-      id: 'longsword', name: 'Longsword', slot: 'weapon', kind: 'melee', rarity: 'common',
-      damage: '1d8', ability: 'STR', range: 1, value: 30, icon: '⚔',
-      desc: 'Steel blade. 1d8 + STR slashing.',
-    },
-    iron_axe: {
-      id: 'iron_axe', name: 'Raider Axe', slot: 'weapon', kind: 'melee', rarity: 'uncommon',
-      damage: '1d10', ability: 'STR', range: 1, bonusAtk: 1, value: 65, icon: '🪓',
-      desc: 'Heavy axe. +1 hit, 1d10 + STR.',
-    },
-    sunblade: {
-      id: 'sunblade', name: 'Dawnfire Blade +2', slot: 'weapon', kind: 'melee', rarity: 'rare',
-      damage: '1d8', ability: 'STR', range: 1, bonusAtk: 2, bonusDmg: 2, bonusRadiant: '1d4', value: 150, icon: '🔥',
-      desc: '+2 radiant blade. 1d8+2+STR (+1d4 fire/rad).',
-    },
-    void_greatsword: {
-      id: 'void_greatsword', name: 'Starfall Greatsword +3', slot: 'weapon', kind: 'melee', rarity: 'legendary',
-      damage: '2d6', ability: 'STR', range: 1, bonusAtk: 3, bonusDmg: 3, bonusRadiant: '1d6', critRange: 19, value: 320, icon: '⚡',
-      desc: 'Legendary! +3 hit/dmg, 2d6+1d6, crit 19–20.',
-    },
     rogue_dagger: {
       id: 'rogue_dagger', name: 'Dagger', slot: 'weapon', kind: 'melee', finesse: true, rarity: 'common', allowedClass: 'rogue',
       damage: '2', flatDamage: 2, ability: 'DEX', range: 1, value: 25, icon: '🗡',
@@ -343,36 +323,6 @@
       id: 'silencer_dagger', name: 'Silencer', slot: 'weapon', kind: 'melee', finesse: true, rarity: 'epic', allowedClass: 'rogue',
       damage: '15', flatDamage: 15, bonusDex: 15, silenceOn46: true, range: 1, value: 285, icon: '🤫',
       desc: 'Rogue • 15 dmg, +15 DEX. Base atk rolls d6: 4–6 Silences abilities next turn!',
-    },
-    rapier: {
-      id: 'rapier', name: 'Rapier', slot: 'weapon', kind: 'melee', finesse: true, rarity: 'common',
-      damage: '1d8', ability: 'DEX', range: 1, value: 35, icon: '🗡',
-      desc: 'Finesse blade. 1d8 + DEX piercing.',
-    },
-    shadow_dagger: {
-      id: 'shadow_dagger', name: 'Nightfang Dagger +2', slot: 'weapon', kind: 'melee', finesse: true, rarity: 'rare',
-      damage: '1d6', ability: 'DEX', range: 1, bonusAtk: 2, bonusDmg: 3, critRange: 19, value: 145, icon: '🗡',
-      desc: '+2 keen dagger (+3 dmg). Crit on 19–20.',
-    },
-    eclipse_blade: {
-      id: 'eclipse_blade', name: 'Eclipse Fang +3', slot: 'weapon', kind: 'melee', finesse: true, rarity: 'epic',
-      damage: '1d8', ability: 'DEX', range: 1, bonusAtk: 3, bonusDmg: 3, critRange: 18, value: 250, icon: '🌙',
-      desc: 'Epic finesse blade. +3, crit 18–20!',
-    },
-    short_bow: {
-      id: 'short_bow', name: 'Shortbow', slot: 'weapon', kind: 'ranged', rarity: 'common',
-      damage: '1d6', ability: 'DEX', range: 6, value: 30, icon: '🏹',
-      desc: 'Ranged bow (6 tiles). 1d6 + DEX.',
-    },
-    long_bow: {
-      id: 'long_bow', name: 'Elven Longbow +2', slot: 'weapon', kind: 'ranged', rarity: 'rare',
-      damage: '1d8', ability: 'DEX', range: 8, bonusAtk: 2, bonusDmg: 2, value: 155, icon: '🏹',
-      desc: 'Masterwork bow (8 tiles). 1d8+2+DEX.',
-    },
-    storm_bow: {
-      id: 'storm_bow', name: 'Stormcaller Bow +3', slot: 'weapon', kind: 'ranged', rarity: 'legendary',
-      damage: '1d10', ability: 'DEX', range: 9, bonusAtk: 3, bonusDmg: 3, bonusRadiant: '1d4', value: 300, icon: '⛈',
-      desc: 'Legendary bow (9 tiles). 1d10+3+1d4.',
     },
     cleric_mace: {
       id: 'cleric_mace', name: 'Mace', slot: 'weapon', kind: 'melee', rarity: 'common', allowedClass: 'cleric',
@@ -434,16 +384,6 @@
       damage: '15', flatDamage: 15, d6PctBonusOnBase: true, range: 4, value: 280, icon: '🏹',
       desc: "Hunter • 15 dmg. Base atk rolls d6: adds roll×10% dmg (e.g. 6 = +60%)!",
     },
-    mace: {
-      id: 'mace', name: 'Iron Mace', slot: 'weapon', kind: 'melee', rarity: 'common',
-      damage: '1d6', ability: 'STR', range: 1, value: 25, icon: '🔨',
-      desc: 'Blessed mace. 1d6 + STR.',
-    },
-    warhammer: {
-      id: 'warhammer', name: 'Thunder Hammer +2', slot: 'weapon', kind: 'melee', rarity: 'rare',
-      damage: '1d8', ability: 'STR', range: 1, bonusAtk: 2, bonusDmg: 2, value: 140, icon: '🔨',
-      desc: '+2 dwarven warhammer. 1d8+2+STR.',
-    },
     twisted_staff: {
       id: 'twisted_staff', name: 'Twisted Staff', slot: 'weapon', kind: 'ranged', rarity: 'common', allowedClass: 'necromancer',
       damage: '2', flatDamage: 2, bonusCorruption: 1, range: 6, value: 35, icon: '🦯',
@@ -503,21 +443,6 @@
       id: 'staff_of_illusions', name: 'Staff of Illusions', slot: 'weapon', kind: 'ranged', rarity: 'epic', allowedClass: 'wizard',
       damage: '6', flatDamage: 6, bonusMana: 15, spriteOnCrit: true, range: 6, value: 285, icon: '✨',
       desc: 'Wizard • +15 MP, Bolt 6. On crit taken: spawns Sprite (25% HP). Killed = 25% scaled Bolt; survives = 200%!',
-    },
-    oak_staff: {
-      id: 'oak_staff', name: 'Oak Staff', slot: 'weapon', kind: 'melee', rarity: 'common',
-      damage: '1d6', ability: 'STR', range: 1, value: 15, icon: '🪄',
-      desc: 'Arcane staff. 1d6 + STR.',
-    },
-    ember_wand: {
-      id: 'ember_wand', name: 'Wand of Embers +2', slot: 'weapon', kind: 'ranged', rarity: 'rare',
-      damage: '1d8', ability: 'INT', range: 6, bonusAtk: 2, bonusDmg: 2, spellBonus: 2, value: 160, icon: '🪄',
-      desc: '+2 Spell Atk/DC. 1d8+2+INT fire bolt.',
-    },
-    archmage_staff: {
-      id: 'archmage_staff', name: 'Staff of Supremacy +3', slot: 'weapon', kind: 'ranged', rarity: 'legendary',
-      damage: '1d10', ability: 'INT', range: 7, bonusAtk: 3, bonusDmg: 3, spellBonus: 3, value: 310, icon: '🔮',
-      desc: 'Legendary focus! +3 Spell Atk/DC.',
     },
 
     // Armor
@@ -651,16 +576,6 @@
       baseAC: 16, maxDex: 99, bonusHp: 25, bonusMana: 20, mindscorch: true, value: 295, icon: '🧠',
       desc: 'Wizard • +25 HP, +20 MP. Replaces Summon Portal with Mindscorch (drains ALL resources, 3t CD)!',
     },
-    mage_robe: {
-      id: 'mage_robe', name: 'Scholar Robes', slot: 'armor', rarity: 'common',
-      baseAC: 11, maxDex: 99, value: 15, icon: '🧥',
-      desc: 'AC 11 + DEX.',
-    },
-    arcane_mantle: {
-      id: 'arcane_mantle', name: 'Starweave Mantle', slot: 'armor', rarity: 'epic',
-      baseAC: 14, maxDex: 99, spellBonus: 2, value: 210, icon: '✨',
-      desc: 'AC 14 + DEX, +2 Spell DC.',
-    },
     rogue_cloak: {
       id: 'rogue_cloak', name: 'Cloak', slot: 'armor', rarity: 'common', allowedClass: 'rogue',
       baseAC: 12, maxDex: 99, bonusHp: 1, bonusDex: 1, value: 40, icon: '🧥',
@@ -705,41 +620,6 @@
       id: 'falcon_cloak', name: 'Falcon Cloak', slot: 'armor', rarity: 'epic', allowedClass: 'hunter',
       baseAC: 15, maxDex: 99, bonusHp: 15, bonusFocus: 15, bonusAtkPct: 10, value: 285, icon: '🦅',
       desc: 'Hunter • +15 HP, +15 Focus. All attacks have +10% accuracy! AC 15.',
-    },
-    leather_armor: {
-      id: 'leather_armor', name: 'Leather Armor', slot: 'armor', rarity: 'common',
-      baseAC: 12, maxDex: 99, value: 25, icon: '🦺',
-      desc: 'AC 12 + DEX.',
-    },
-    studded_leather: {
-      id: 'studded_leather', name: 'Studded Leather +1', slot: 'armor', rarity: 'uncommon',
-      baseAC: 13, maxDex: 99, value: 85, icon: '🦺',
-      desc: 'AC 13 + DEX.',
-    },
-    shadow_cloak: {
-      id: 'shadow_cloak', name: 'Wraithweave Armor', slot: 'armor', rarity: 'epic',
-      baseAC: 15, maxDex: 99, value: 220, icon: '🧥',
-      desc: 'Epic light armor. AC 15 + DEX.',
-    },
-    scale_mail: {
-      id: 'scale_mail', name: 'Scale Mail', slot: 'armor', rarity: 'common',
-      baseAC: 14, maxDex: 2, value: 50, icon: '🛡',
-      desc: 'AC 14 + DEX (max 2).',
-    },
-    chain_mail: {
-      id: 'chain_mail', name: 'Chain Mail', slot: 'armor', rarity: 'common',
-      baseAC: 16, maxDex: 0, value: 70, icon: '🛡',
-      desc: 'AC 16.',
-    },
-    plate_armor: {
-      id: 'plate_armor', name: 'Knight Plate', slot: 'armor', rarity: 'rare',
-      baseAC: 18, maxDex: 0, value: 165, icon: '🛡',
-      desc: 'Forged plate. AC 18.',
-    },
-    dragon_plate: {
-      id: 'dragon_plate', name: 'Dragonscale Plate', slot: 'armor', rarity: 'legendary',
-      baseAC: 20, maxDex: 0, value: 320, icon: '🐉',
-      desc: 'Legendary armor. AC 20!',
     },
 
     // Rings (grant Wizard Ability 3!)
@@ -935,23 +815,6 @@
       desc: 'Fighter • +5 HP, +20 STM. Earn +3 extra Stamina per turn!',
     },
 
-    // Shields
-    wooden_shield: {
-      id: 'wooden_shield', name: 'Iron-Rim Shield', slot: 'shield', rarity: 'common',
-      acBonus: 2, value: 25, icon: '🛡',
-      desc: '+2 Armor Class.',
-    },
-    tower_shield: {
-      id: 'tower_shield', name: 'Aegis Shield +1', slot: 'shield', rarity: 'rare',
-      acBonus: 3, value: 120, icon: '🛡',
-      desc: '+3 Armor Class.',
-    },
-    crown_aegis: {
-      id: 'crown_aegis', name: 'Bulwark of Kings', slot: 'shield', rarity: 'epic',
-      acBonus: 4, value: 230, icon: '👑',
-      desc: '+4 Armor Class.',
-    },
-
     // Consumables (Potions: Red = Health, Blue = Mana, Yellow = Stamina)
     healing_potion: {
       id: 'healing_potion', name: 'Health Potion', slot: 'consumable', rarity: 'common',
@@ -987,6 +850,11 @@
       id: 'focus_potion', name: 'Focus Potion', slot: 'consumable', rarity: 'common', allowedClass: 'hunter',
       effect: 'restore_focus', bottleColor: 'amber', amount: 6, actionType: 'bonus', value: 30, icon: '🧪',
       desc: 'Hunter • Amber Bottle: Restore +6 Focus.',
+    },
+    teleport_potion: {
+      id: 'teleport_potion', name: 'Potion of Teleporting', slot: 'consumable', rarity: 'rare',
+      effect: 'teleport_safe_zone', bottleColor: 'purple', actionType: 'bonus', value: 100, icon: '🌀',
+      desc: 'Teleport to any corner Safe Zone (usable outside or during combat).',
     },
     greater_potion: {
       id: 'greater_potion', name: 'Greater Healing Potion', slot: 'consumable', rarity: 'uncommon',
@@ -1056,12 +924,11 @@
       goldRange: [10, 28],
       pool: [
         { id: 'healing_potion', w: 24 },
+        { id: 'teleport_potion', w: 5 },
         { id: 'mana_potion', w: 12 },
         { id: 'stamina_potion', w: 12 },
         { id: 'antidote', w: 14 },
         { id: 'silver_chalice', w: 22 },
-        { id: 'iron_axe', w: 7 },
-        { id: 'studded_leather', w: 6 },
         { id: 'emerald_brooch', w: 5 },
         { id: 'ring_green_shock', w: 7 },
         { id: 'steel_longsword', w: 8 },
@@ -1091,16 +958,11 @@
       goldRange: [28, 68],
       pool: [
         { id: 'greater_potion', w: 20 },
+        { id: 'teleport_potion', w: 7 },
         { id: 'emerald_brooch', w: 18 },
         { id: 'sapphire_idol', w: 9 },
         { id: 'scroll_magic_missile', w: 12 },
         { id: 'scroll_fireball', w: 7 },
-        { id: 'iron_axe', w: 8 },
-        { id: 'studded_leather', w: 7 },
-        { id: 'sunblade', w: 3 },
-        { id: 'shadow_dagger', w: 3 },
-        { id: 'long_bow', w: 3 },
-        { id: 'ember_wand', w: 3 },
         { id: 'ring_blue_pyroblast', w: 8 },
         { id: 'titanium_claymore', w: 8 },
         { id: 'titanium_chestplate', w: 7 },
@@ -1128,25 +990,11 @@
       goldRange: [65, 145],
       pool: [
         { id: 'supreme_potion', w: 16 },
+        { id: 'teleport_potion', w: 8 },
         { id: 'sapphire_idol', w: 14 },
         { id: 'amethyst_crown', w: 12 },
         { id: 'scroll_fireball', w: 9 },
         { id: 'scroll_arcane_lance', w: 7 },
-        { id: 'sunblade', w: 6 },
-        { id: 'shadow_dagger', w: 6 },
-        { id: 'long_bow', w: 5 },
-        { id: 'warhammer', w: 5 },
-        { id: 'ember_wand', w: 5 },
-        { id: 'plate_armor', w: 5 },
-        { id: 'tower_shield', w: 4 },
-        { id: 'arcane_mantle', w: 3 },
-        { id: 'shadow_cloak', w: 3 },
-        { id: 'eclipse_blade', w: 2 },
-        { id: 'crown_aegis', w: 2 },
-        { id: 'void_greatsword', w: 1.5 },
-        { id: 'storm_bow', w: 1.5 },
-        { id: 'archmage_staff', w: 1.5 },
-        { id: 'dragon_plate', w: 1.5 },
         { id: 'ring_purple_blizzard', w: 7 },
         { id: 'ring_purple_inferno', w: 7 },
         { id: 'ring_purple_lightning', w: 7 },
@@ -1217,19 +1065,19 @@
     },
     hunter_focused_shot: {
       id: 'hunter_focused_shot', name: 'Focused Shot', kind: 'hunter_focused_shot', actionType: 'action',
-      range: 4, slotLevel: 0, focusCost: 6, target: 'enemy', icon: '🎯',
+      range: 4, slotLevel: 0, focusCost: 10, target: 'enemy', icon: '🎯',
       damageType: 'piercing',
-      desc: '6 Focus: Bow base dmg + half of d6 roll (rounded down).',
+      desc: '10 Focus: Bow base dmg + half of d6 roll (rounded down).',
     },
     hunter_tracking_shot: {
       id: 'hunter_tracking_shot', name: 'Tracking Shot', kind: 'hunter_tracking_shot', actionType: 'action',
-      range: 4, slotLevel: 0, focusCost: 7, target: 'self', icon: '👁',
-      desc: '7 Focus: Next Fire Bow deals base + ½ base dmg (rounded up).',
+      range: 4, slotLevel: 0, focusCost: 6, target: 'self', icon: '👁',
+      desc: '6 Focus: Next Fire Bow deals base + ½ base dmg (rounded up).',
     },
     hunter_summon_wolf: {
       id: 'hunter_summon_wolf', name: 'Summon Wolf', kind: 'hunter_summon_wolf', actionType: 'action',
       range: 0, slotLevel: 0, focusCostAllMax: true, target: 'self', icon: '🐺',
-      desc: 'Costs MAX Focus: Summons Wolf (10/15/20 HP by gear tier).',
+      desc: 'Costs MAX Focus: Summons Wolf (10/15/20 HP by gear tier, 3 dmg/turn, 70% accuracy).',
     },
     hunter_summon_bear: {
       id: 'hunter_summon_bear', name: 'Summon Bear', kind: 'hunter_summon_wolf', isBear: true, actionType: 'action',
@@ -1242,7 +1090,7 @@
       id: 'necro_bleed', name: 'Bleed', kind: 'bleed_chain', actionType: 'action',
       range: 6, slotLevel: 0, corruptionCost: 0, target: 'enemy', icon: '🩸',
       damageType: 'necrotic', color: '#e11d48',
-      desc: '0 COR: Deals Staff dmg + roll d6. On 5–6, cast Bleed again!',
+      desc: '0 COR: Deals 1 dmg + roll d6. On 5–6, adds +1 Bleed dmg/turn for 2 turns (stacks!).',
     },
     necro_shadowbolt: {
       id: 'necro_shadowbolt', name: 'Shadowbolt', kind: 'necro_shadowbolt', actionType: 'action',
@@ -1272,7 +1120,7 @@
     rogue_quick_jab: {
       id: 'rogue_quick_jab', name: 'Quick Jab', kind: 'quick_jab_attack', actionType: 'action',
       range: 1, slotLevel: 0, dexCost: 4, oncePerRound: true, target: 'enemy', icon: '⚡',
-      desc: '4 Dex (1×/turn): Strike + roll d6. On 2+, get a FREE attack!',
+      desc: '4 Dex (1×/turn): Strike + roll d6. On 4–6, get a FREE attack!',
     },
     rogue_cripple: {
       id: 'rogue_cripple', name: 'Cripple', kind: 'cripple_debuff', actionType: 'action',
@@ -1281,8 +1129,8 @@
     },
     rogue_blade_flurry: {
       id: 'rogue_blade_flurry', name: 'Blade Flurry', kind: 'flurry_3d6', actionType: 'action',
-      range: 1, slotLevel: 0, dexCost: 12, target: 'enemy', icon: '🌪',
-      desc: '12 Dexterity: Roll d6 three times; each die deals ½ rolled (min 1 dmg)!',
+      range: 1, slotLevel: 0, dexCost: 10, target: 'enemy', icon: '🌪',
+      desc: '10 Dexterity: Roll d6 three times; each die deals ½ rolled (min 1 dmg)!',
     },
     rogue_dodge: {
       id: 'rogue_dodge', name: 'Dodge', kind: 'rogue_dodge_buff', actionType: 'action',
@@ -1352,13 +1200,13 @@
     },
     wizard_portal: {
       id: 'wizard_portal', name: 'Summon Portal', kind: 'portal_escape', actionType: 'action',
-      range: 0, slotLevel: 0, manaCostHalfMax: true, target: 'self', icon: '🌀',
-      desc: '½ Max Mana: End the fight & teleport to any Safe Zone.',
+      range: 0, slotLevel: 0, manaCost: 10, target: 'self', icon: '🌀',
+      desc: '10 Mana: End the fight & teleport to any Safe Zone.',
     },
     wizard_magic_armor: {
       id: 'wizard_magic_armor', name: 'Restore Magic Armor', kind: 'restore_magic_armor', actionType: 'action',
-      range: 0, slotLevel: 0, manaCost: 6, target: 'self', icon: '🛡',
-      desc: '6 Mana: Refill Magic Armor (½ total Wizard HP).',
+      range: 0, slotLevel: 0, manaCost: 8, target: 'self', icon: '🛡',
+      desc: '8 Mana: Refill Magic Armor (⅓ total Wizard HP, rounded up).',
     },
 
     // Cleric Spirit Abilities
@@ -1371,13 +1219,13 @@
     cleric_restore: {
       id: 'cleric_restore', name: 'Restore', kind: 'spirit_restore', actionType: 'action',
       range: 0, slotLevel: 0, spiritCost: 5, target: 'self', icon: '✚',
-      desc: '5 Spirit: Heal ½ max HP (up) + roll d6. On 4–6, keep your turn!',
+      desc: '5 Spirit: Heal ½ max HP (rounded up). Ends your turn.',
     },
     cleric_exorcise: {
       id: 'cleric_exorcise', name: 'Exorcise', kind: 'spirit_exorcise', actionType: 'action',
       range: 1, slotLevel: 0, spiritCostAll: true, target: 'enemy', icon: '☀',
       damageType: 'radiant',
-      desc: 'Costs ALL total Spirit: Deals damage equal to total Spirit.',
+      desc: 'Costs ALL total Spirit: Roll d6 (5–6 = full dmg, 1–4 = ½ dmg).',
     },
 
     // Fighter Stamina Abilities
@@ -1390,14 +1238,14 @@
     shield_block: {
       id: 'shield_block', name: 'Shield Block', kind: 'buff', actionType: 'action',
       range: 0, slotLevel: 0, staminaCost: 6, target: 'self', icon: '🛡',
-      status: 'blocking', duration: 2,
-      desc: '6 Stamina: Absorbs ALL damage from the next attack.',
+      status: 'blocking', duration: 3,
+      desc: '6 Stamina: Gain Shield Armor equal to total Stamina for 3 turns (or until broken). Excess dmg hits HP.',
     },
     fighter_battle_rage: {
       id: 'fighter_battle_rage', name: 'Battle Rage', kind: 'battle_rage_attack', actionType: 'action',
-      range: 1, slotLevel: 0, staminaCost: 6, flatDmg: 2, target: 'enemy', icon: '😡',
+      range: 1, slotLevel: 0, staminaCost: 8, flatDmg: 2, target: 'enemy', icon: '😡',
       damageType: 'physical',
-      desc: '6 Stamina: Deal 2 dmg. Your next 3 attacks deal +1 damage!',
+      desc: '8 Stamina: Deal 2 dmg. Your next 3 attacks deal +1 damage!',
     },
 
     power_strike: {
@@ -1618,7 +1466,7 @@
     stunned:     { name: 'Stunned',     icon: '💫', color: '#facc15', desc: 'Skips their next turn!' },
     frozen:      { name: 'Frozen',      icon: '❄', color: '#38bdf8', desc: 'Skips their next turn!' },
     blinded:     { name: 'Blinded',     icon: '👁‍🗨', color: '#94a3b8', desc: 'Accuracy decreased by 50%!' },
-    blocking: { name: 'Blocking', icon: '🛡', color: '#fbbf24', desc: 'Absorbs ALL damage from the next incoming attack.' },
+    blocking: { name: 'Shield Block', icon: '🛡', color: '#fbbf24', desc: 'Shield Armor absorbs incoming damage before HP (lasts 3 turns or until broken).' },
     poisoned: { name: 'Poisoned', icon: '☠', color: '#84cc16', desc: 'Disadv on attacks; 2 poison dmg/turn.' },
     burning:  { name: 'Burning',  icon: '🔥', color: '#f97316', desc: 'Takes 1d4 fire dmg/turn.' },
     blessed:  { name: 'Blessed',  icon: '✝', color: '#facc15', desc: '+1d4 to attacks & saves.' },
@@ -1662,52 +1510,52 @@
       aiRole: 'bruiser',
     },
 
-    // BLUE (Mid Difficulty)
+    // BLUE (Mid Difficulty — tuned so 1 Green item needs near-perfect abilities & rolls!)
     skeleton_knight: {
       id: 'skeleton_knight', name: 'Bone Knight', tier: 'blue', type: 'undead', icon: '💀', color: '#3b82f6',
-      maxHp: 28, ac: 14, speed: 5, xp: 140, aggro: 5,
+      maxHp: 42, ac: 15, speed: 5, xp: 140, aggro: 5,
       stats: { STR: 14, DEX: 13, CON: 13, INT: 8, WIS: 10, CHA: 6 },
-      attack: { name: 'Longblade', range: 1, atkBonus: 5, dice: '1d8+2', type: 'slashing' },
-      ranged: { name: 'Bone Arrow', range: 5, atkBonus: 4, dice: '1d6+2', type: 'piercing' },
+      attack: { name: 'Longblade', range: 1, atkBonus: 6, dice: '1d8+3', type: 'slashing' },
+      ranged: { name: 'Bone Arrow', range: 5, atkBonus: 5, dice: '1d6+3', type: 'piercing' },
       aiRole: 'skirmisher',
     },
     crypt_spider: {
       id: 'crypt_spider', name: 'Frost Spider', tier: 'blue', type: 'beast', icon: '🕷', color: '#60a5fa',
-      maxHp: 26, ac: 13, speed: 6, xp: 145, aggro: 5,
+      maxHp: 38, ac: 15, speed: 6, xp: 145, aggro: 5,
       stats: { STR: 13, DEX: 16, CON: 12, INT: 2, WIS: 11, CHA: 4 },
-      attack: { name: 'Venom Fang', range: 1, atkBonus: 5, dice: '1d8+2', type: 'piercing', inflict: 'poisoned', saveAbility: 'CON' },
+      attack: { name: 'Venom Fang', range: 1, atkBonus: 6, dice: '1d8+3', type: 'piercing', inflict: 'poisoned', saveAbility: 'CON' },
       aiRole: 'bruiser',
     },
     orc_marauder: {
       id: 'orc_marauder', name: 'Orc Marauder', tier: 'blue', type: 'humanoid', icon: '👹', color: '#2563eb',
-      maxHp: 34, ac: 14, speed: 5, xp: 160, aggro: 5,
+      maxHp: 48, ac: 15, speed: 5, xp: 160, aggro: 5,
       stats: { STR: 16, DEX: 12, CON: 15, INT: 8, WIS: 10, CHA: 10 },
-      attack: { name: 'Battleaxe', range: 1, atkBonus: 5, dice: '1d10+3', type: 'slashing' },
+      attack: { name: 'Battleaxe', range: 1, atkBonus: 6, dice: '1d10+4', type: 'slashing' },
       aiRole: 'bruiser',
     },
 
-    // PURPLE (Highest Difficulty)
+    // PURPLE (Highest Difficulty — tuned so 1 Blue item needs near-perfect abilities & rolls!)
     shadow_wraith: {
       id: 'shadow_wraith', name: 'Void Wraith', tier: 'purple', type: 'undead', icon: '👻', color: '#a855f7',
-      maxHp: 52, ac: 15, speed: 6, xp: 280, aggro: 6,
+      maxHp: 78, ac: 17, speed: 6, xp: 280, aggro: 6,
       stats: { STR: 10, DEX: 16, CON: 14, INT: 14, WIS: 14, CHA: 15 },
-      attack: { name: 'Soul Drain', range: 1, atkBonus: 7, dice: '2d8+3', type: 'necrotic', inflict: 'chilled', saveAbility: 'CON' },
-      ranged: { name: 'Shadow Bolt', range: 6, atkBonus: 6, dice: '2d6+2', type: 'necrotic' },
+      attack: { name: 'Soul Drain', range: 1, atkBonus: 8, dice: '2d8+5', type: 'necrotic', inflict: 'chilled', saveAbility: 'CON' },
+      ranged: { name: 'Shadow Bolt', range: 6, atkBonus: 8, dice: '2d6+4', type: 'necrotic' },
       aiRole: 'skirmisher',
     },
     obsidian_golem: {
       id: 'obsidian_golem', name: 'Amethyst Golem', tier: 'purple', type: 'construct', icon: '🗿', color: '#9333ea',
-      maxHp: 64, ac: 16, speed: 4, xp: 320, aggro: 5,
+      maxHp: 92, ac: 18, speed: 4, xp: 320, aggro: 5,
       stats: { STR: 18, DEX: 9, CON: 18, INT: 6, WIS: 10, CHA: 4 },
-      attack: { name: 'Quake Fist', range: 1, atkBonus: 7, dice: '2d10+4', type: 'bludgeoning', inflict: 'prone', saveAbility: 'STR' },
+      attack: { name: 'Quake Fist', range: 1, atkBonus: 8, dice: '2d10+6', type: 'bludgeoning', inflict: 'prone', saveAbility: 'STR' },
       aiRole: 'bruiser',
     },
     ember_drake: {
       id: 'ember_drake', name: 'Violet Drake', tier: 'purple', type: 'dragon', icon: '🐉', color: '#c084fc',
-      maxHp: 58, ac: 16, speed: 6, xp: 340, aggro: 6,
+      maxHp: 86, ac: 17, speed: 6, xp: 340, aggro: 6,
       stats: { STR: 17, DEX: 14, CON: 16, INT: 12, WIS: 12, CHA: 14 },
-      attack: { name: 'Drake Claw', range: 1, atkBonus: 7, dice: '2d8+3', type: 'slashing' },
-      aoeSpell: { name: 'Plasma Breath', range: 4, radius: 1, dc: 14, saveAbility: 'DEX', dice: '3d6', type: 'fire', inflict: 'burning', cooldown: 3 },
+      attack: { name: 'Drake Claw', range: 1, atkBonus: 8, dice: '2d8+5', type: 'slashing' },
+      aoeSpell: { name: 'Plasma Breath', range: 4, radius: 1, dc: 15, saveAbility: 'DEX', dice: '3d8', type: 'fire', inflict: 'burning', cooldown: 3 },
       aiRole: 'boss',
     },
 
@@ -1834,6 +1682,7 @@
     { id: 'wolf_paws' },
     { id: 'grizzley_paws' },
     { id: 'healing_potion' },
+    { id: 'teleport_potion' },
     { id: 'mana_potion' },
     { id: 'stamina_potion' },
     { id: 'greater_potion' },
@@ -1843,23 +1692,6 @@
     { id: 'scroll_magic_missile' },
     { id: 'scroll_fireball' },
     { id: 'scroll_arcane_lance' },
-    { id: 'iron_axe' },
-    { id: 'sunblade' },
-    { id: 'shadow_dagger' },
-    { id: 'long_bow' },
-    { id: 'warhammer' },
-    { id: 'ember_wand' },
-    { id: 'studded_leather' },
-    { id: 'plate_armor' },
-    { id: 'tower_shield' },
-    { id: 'eclipse_blade' },
-    { id: 'arcane_mantle' },
-    { id: 'shadow_cloak' },
-    { id: 'crown_aegis' },
-    { id: 'void_greatsword' },
-    { id: 'storm_bow' },
-    { id: 'archmage_staff' },
-    { id: 'dragon_plate' },
   ];
 
   // Default 5 competitive players

@@ -793,7 +793,7 @@
       if (!ab) return;
       activePopover = null;
       if (ab.kind === 'portal_escape') {
-        const pCost = ab.manaCostHalfMax ? Math.ceil((hero.maxMana || 10) / 2) : (ab.manaCost || 0);
+        const pCost = ab.manaCostHalfMax ? Math.ceil((hero.maxMana || 10) / 2) : ENGINE.getAbilityCost(hero, ab.manaCost || 0);
         if (pCost > 0 && !ENGINE.hasMana(hero, pCost)) {
           AUDIO.miss();
           showDiceToast('MP', 'Not Enough Mana!', `Need ${pCost} MP (have ${hero.mana || 0}).`, 'fail', 1300);
@@ -878,6 +878,9 @@
       if (e.data.effect === 'damage_throw') { selectedMode = 'item'; selectedItemRef = e; updateOverlays(); renderActionBar(); }
       else if (e.data.effect === 'cast_free') {
         selectedMode = 'spell'; selectedAbilityId = e.data.spellId; selectedItemRef = { freeScroll: true, uid: e.uid }; updateOverlays(); renderActionBar();
+      } else if (e.data.effect === 'teleport_safe_zone') {
+        openPortalModal(hero, false, 0, e.uid, 'Potion of Teleporting');
+        return;
       } else if (['restore_mana', 'restore_spirit', 'restore_corruption', 'restore_stamina', 'restore_dex', 'restore_focus'].includes(e.data.effect)) {
         if (!ENGINE.canClassUseItem(hero.classId, e.data)) { AUDIO.miss(); return; }
         if (e.data.actionType === 'bonus') hero.hasBonusAction = false; else hero.hasAction = false;
@@ -1202,20 +1205,47 @@
     }
 
     if (selectedMode === 'spell' && selectedAbilityId) {
-      if (!renderer.overlays.targetTiles[key]) { AUDIO.miss(); return; }
-      await executeAbilityOnTarget(active, selectedAbilityId, targetUnit, tile);
+      let spTarget = targetUnit;
+      let spKey = key;
+      const ab = ENGINE.resolveAbilityForHero(active, selectedAbilityId);
+      if (!spTarget && tile.wx !== undefined && (!ab || ab.target !== 'tile') && renderer.findUnitAtWorld) {
+        const hit = renderer.findUnitAtWorld(tile.wx, tile.wy, 24, (u) => u.uid !== active.uid && !!renderer.overlays.targetTiles[`${u.x},${u.y}`]);
+        if (hit) { spTarget = hit; spKey = `${hit.x},${hit.y}`; }
+      }
+      if (!renderer.overlays.targetTiles[spKey]) { AUDIO.miss(); return; }
+      await executeAbilityOnTarget(active, selectedAbilityId, spTarget, spTarget ? { x: spTarget.x, y: spTarget.y } : tile);
       return;
     }
 
     if (selectedMode === 'item' && selectedItemRef?.data) {
-      if (!targetUnit || !renderer.overlays.targetTiles[key]) return;
-      executeThrowItem(active, selectedItemRef, targetUnit);
+      let itTarget = targetUnit;
+      let itKey = key;
+      if (!itTarget && tile.wx !== undefined && renderer.findUnitAtWorld) {
+        const hit = renderer.findUnitAtWorld(tile.wx, tile.wy, 24, (u) => u.uid !== active.uid && !!renderer.overlays.targetTiles[`${u.x},${u.y}`]);
+        if (hit) { itTarget = hit; itKey = `${hit.x},${hit.y}`; }
+      }
+      if (!itTarget || !renderer.overlays.targetTiles[itKey]) return;
+      executeThrowItem(active, selectedItemRef, itTarget);
       return;
     }
 
     if (selectedMode === 'attack') {
       let chosenTarget = targetUnit;
-      // On zoomed-out mobile screens, allow tapping right next to a highlighted enemy in Attack mode
+      // Direct token hit-test against rendered enemy circle so zoomed-out taps always land accurately
+      if (!chosenTarget && tile.wx !== undefined && renderer.findUnitAtWorld) {
+        chosenTarget = renderer.findUnitAtWorld(
+          tile.wx,
+          tile.wy,
+          26,
+          (u) => u.uid !== active.uid && !!renderer.overlays.targetTiles?.[`${u.x},${u.y}`]
+        ) || renderer.findUnitAtWorld(
+          tile.wx,
+          tile.wy,
+          24,
+          (u) => u.uid !== active.uid && ENGINE.canAttackTarget(st, active, u)
+        );
+      }
+      // Fallback: allow tapping right next to a highlighted enemy in Attack mode
       if (!chosenTarget && renderer.overlays.targetTiles) {
         let bestDist = Infinity;
         for (const tk of Object.keys(renderer.overlays.targetTiles)) {
@@ -1265,20 +1295,30 @@
 
     // Smart default move mode
     if (selectedMode === 'move') {
-      if (targetUnit && targetUnit.uid !== active.uid) {
+      let moveTapUnit = targetUnit;
+      // If a finger tapped directly on an enemy's rendered token/ring (even slightly off square center), select that enemy!
+      if (!moveTapUnit && tile.wx !== undefined && renderer.findUnitAtWorld) {
+        moveTapUnit = renderer.findUnitAtWorld(
+          tile.wx,
+          tile.wy,
+          18,
+          (u) => u.uid !== active.uid && ENGINE.canAttackTarget(st, active, u)
+        );
+      }
+      if (moveTapUnit && moveTapUnit.uid !== active.uid) {
         const w = ENGINE.getWeapon(active);
-        const canFight = active.hasAction && ENGINE.canAttackTarget(st, active, targetUnit);
-        const dist = ENGINE.distChebyshev(active.x, active.y, targetUnit.x, targetUnit.y);
-        const hasLoS = ENGINE.hasLineOfSight(st.floor, active.x, active.y, targetUnit.x, targetUnit.y);
+        const canFight = active.hasAction && ENGINE.canAttackTarget(st, active, moveTapUnit);
+        const dist = ENGINE.distChebyshev(active.x, active.y, moveTapUnit.x, moveTapUnit.y);
+        const hasLoS = ENGINE.hasLineOfSight(st.floor, active.x, active.y, moveTapUnit.x, moveTapUnit.y);
         const inRange = dist <= (w.range || 1) && hasLoS;
         if (canFight && inRange) {
-          openBattleConfirmModal(active, targetUnit);
+          openBattleConfirmModal(active, moveTapUnit);
           return;
         }
         if (canFight) {
-          const charge = findBestChargePath(st, active, targetUnit);
+          const charge = findBestChargePath(st, active, moveTapUnit);
           if (charge) {
-            openBattleConfirmModal(active, targetUnit, charge.path, charge.cost);
+            openBattleConfirmModal(active, moveTapUnit, charge.path, charge.cost);
             return;
           }
           if (!active.rolledMove) {
@@ -1286,12 +1326,12 @@
           } else if (dist <= (w.range || 1) && !hasLoS) {
             showDiceToast('LoS', 'Blocked!', 'A pillar is blocking your shot — move aside!', 'fail', 1300);
           } else {
-            showDiceToast('RNG', 'Out of Reach!', `Need more movement (${active.movementLeft} left) to reach ${targetUnit.name}.`, 'normal', 1300);
+            showDiceToast('RNG', 'Out of Reach!', `Need more movement (${active.movementLeft} left) to reach ${moveTapUnit.name}.`, 'normal', 1300);
           }
-        } else if (!active.hasAction && ENGINE.canAttackTarget(st, active, targetUnit)) {
+        } else if (!active.hasAction && ENGINE.canAttackTarget(st, active, moveTapUnit)) {
           showDiceToast('ACT', 'No Action Left', 'You already used your Action this turn!', 'normal', 1300);
         }
-        inspectedUnitUid = targetUnit.uid;
+        inspectedUnitUid = moveTapUnit.uid;
         renderDrawer();
         return;
       }
@@ -1566,11 +1606,11 @@
       const d6 = DICE.rollDice('1d6').total;
       hero.quickJabUsesThisTurn = (hero.quickJabUsesThisTurn || 0) + 1;
       hero.usedQuickJabThisTurn = hero.quickJabUsesThisTurn >= (ENGINE.hasEquipFlag(hero, 'quickJabTwicePerTurn') ? 2 : 1);
-      if (d6 >= 2) hero.hasAction = true;
+      if (d6 >= 4) hero.hasAction = true;
       AUDIO.hit();
       renderer.addFloat(targetUnit.x, targetUnit.y, dealt === 0 ? 'DODGED!' : `-${dealt}`, '#4ade80', true);
-      showDiceToast(d6, d6 >= 2 ? 'Quick Jab: FREE ATTACK!' : 'Quick Jab', `Rolled d6 = ${d6}${d6 >= 2 ? ' (2+ → act again!)' : ''}`, d6 >= 2 ? 'crit' : 'normal');
-      STATE.addLog(`⚡ ${hero.name} uses Quick Jab (${dexCost} DEX) for ${dealt} dmg${sb.label ? ` (${sb.label})` : ''} (rolled d6=${d6}${d6 >= 2 ? ' — FREE ATTACK!' : ''})!`, d6 >= 2 ? 'crit' : 'attack');
+      showDiceToast(d6, d6 >= 4 ? 'Quick Jab: FREE ATTACK!' : 'Quick Jab', `Rolled d6 = ${d6}${d6 >= 4 ? ' (4–6 → act again!)' : ''}`, d6 >= 4 ? 'crit' : 'normal');
+      STATE.addLog(`⚡ ${hero.name} uses Quick Jab (${dexCost} DEX) for ${dealt} dmg${sb.label ? ` (${sb.label})` : ''} (rolled d6=${d6}${d6 >= 4 ? ' — FREE ATTACK!' : ''})!`, d6 >= 4 ? 'crit' : 'attack');
       triggerRogueWeaponProcs(hero, targetUnit, false, true, false);
     } else if (ab.kind === 'cripple_debuff' && targetUnit) {
       const enhCrip = ENGINE.hasEquipFlag(hero, 'enhancedCripple');
@@ -1611,33 +1651,32 @@
       openPortalModal(hero, false, 0); // mana already spent above
       return;
     } else if (ab.kind === 'bleed_chain' && targetUnit) {
-      const sb = ENGINE.getSetBonus(hero);
-      const perHit = ENGINE.getBaseWeaponDamage(hero) * sb.mult;
-      let total = 0;
-      const rolls = [];
-      let safety = 0;
-      while (safety++ < 3) {
-        const dealt = ENGINE.applyDamage(st, targetUnit, perHit, hero, { isMagic: true });
-        total += dealt;
-        if (targetUnit.hp <= 0) break;
-        const r = DICE.rollDice('1d6').total;
-        rolls.push(r);
-        if (r < 5) break;
+      const dealt = ENGINE.applyDamage(st, targetUnit, 1, hero, { isMagic: true });
+      let r = null;
+      let stacked = false;
+      if (targetUnit.hp > 0) {
+        r = DICE.rollDice('1d6').total;
+        if (r >= 5) {
+          targetUnit.bleedStacks = targetUnit.bleedStacks || [];
+          targetUnit.bleedStacks.push({ dmg: 1, turns: 2 });
+          stacked = true;
+        }
       }
+      const stackCount = (targetUnit.bleedStacks || []).length;
       const corGain = ENGINE.getEquipBonus(hero, 'bleedRestoresCor');
       if (corGain > 0 && hero.usesCorruption) {
         hero.corruption = Math.min(hero.maxCorruption, (hero.corruption || 0) + corGain);
         STATE.addLog(`😈 Demon's Curse restores +${corGain} Corruption to ${hero.name}!`, 'spell');
       }
-      if (total > 0 && ENGINE.hasEquipFlag(hero, 'bleedHealsCaster')) {
-        const healed = ENGINE.applyHealing(hero, total);
+      if (dealt > 0 && ENGINE.hasEquipFlag(hero, 'bleedHealsCaster')) {
+        const healed = ENGINE.applyHealing(hero, dealt);
         if (healed > 0) STATE.addLog(`💜 Soulsteal heals ${hero.name} for +${healed} HP!`, 'heal');
       }
       AUDIO.spell();
       renderer.addBeam(hero.x, hero.y, targetUnit.x, targetUnit.y, '#e11d48');
-      renderer.addFloat(targetUnit.x, targetUnit.y, total === 0 ? 'IMMUNE!' : `-${total} BLEED`, '#fb7185', true);
-      showDiceToast(total, `Bleed (${rolls.length} roll${rolls.length === 1 ? '' : 's'})`, `d6: [${rolls.join(', ')}] → ${total} total dmg`, rolls.some((x) => x >= 5) ? 'crit' : 'normal');
-      STATE.addLog(`🩸 ${hero.name} casts Bleed (${perHit}/hit${sb.label ? `, ${sb.label}` : ''}): d6=[${rolls.join(',')}] → ${total} total dmg!`, total >= perHit * 2 ? 'crit' : 'spell');
+      renderer.addFloat(targetUnit.x, targetUnit.y, dealt === 0 ? 'IMMUNE!' : (stacked ? `-${dealt} (+1 BLEED)` : `-${dealt} BLEED`), '#fb7185', true);
+      showDiceToast(r ?? dealt, stacked ? 'Bleed! (+1 Stack)' : 'Bleed', r ? `1 dmg • d6=${r}${stacked ? ` → +1 bleed/t × 2t (${stackCount} stack${stackCount === 1 ? '' : 's'})` : ''}` : `${dealt} dmg`, stacked ? 'crit' : 'normal');
+      STATE.addLog(`🩸 ${hero.name} casts Bleed for ${dealt} dmg${r ? ` (d6=${r}${stacked ? ` → +1 Bleed/t for 2t • ${stackCount} stack${stackCount === 1 ? '' : 's'}!` : ''})` : ''}!`, stacked ? 'crit' : 'spell');
     } else if (ab.kind === 'necro_shadowbolt' && targetUnit) {
       const sb = ENGINE.getSetBonus(hero);
       const dealt = ENGINE.applyDamage(st, targetUnit, (ab.flatDmg || 10) * sb.mult, hero, { isMagic: true });
@@ -1771,7 +1810,7 @@
       if (ENGINE.hasEquipFlag(hero, 'doubleWolfOn56')) {
         const d6 = DICE.rollDice('1d6').total;
         rollTxt = ` (Beastmaster d6=${d6})`;
-        if (d6 >= 5) { count = 2; wolfHp = 15; wolfDmg = 6; }
+        if (d6 >= 5) { count = 2; wolfHp = 15; wolfDmg = 3; }
       }
       if (ENGINE.hasEquipFlag(hero, 'wolfUsesAvailableFocus')) {
         const pct = Math.min(1, focCost / Math.max(1, hero.maxFocus || 10));
@@ -1780,11 +1819,11 @@
       }
       const cName = isBear ? 'Bear' : 'Wolf';
       const cIcon = isBear ? '🐻' : '🐺';
-      hero.wolves = Array.from({ length: count }, () => ({ name: cName, icon: cIcon, hp: wolfHp, maxHp: wolfHp, dmg: wolfDmg }));
+      hero.wolves = Array.from({ length: count }, () => ({ name: cName, icon: cIcon, hp: wolfHp, maxHp: wolfHp, dmg: wolfDmg, accuracy: 70 }));
       AUDIO.spell();
       renderer.addBurst(hero.x, hero.y, '#f59e0b', 18);
       renderer.addFloat(hero.x, hero.y, count === 2 ? `2 ${cName.toUpperCase()}S (${wolfHp} HP)!` : `${cName.toUpperCase()} (${wolfHp} HP)!`, '#fde68a', true);
-      STATE.addLog(`${cIcon} ${hero.name} summons ${count === 2 ? `2 ${cName}s (${wolfHp} HP each)` : `a ${cName} (${wolfHp} HP, ${wolfDmg} dmg/t)`}${rollTxt}!`, 'crit');
+      STATE.addLog(`${cIcon} ${hero.name} summons ${count === 2 ? `2 ${cName}s (${wolfHp} HP, ${wolfDmg} dmg/t, 70% acc each)` : `a ${cName} (${wolfHp} HP, ${wolfDmg} dmg/t, 70% acc)`}${rollTxt}!`, 'crit');
     } else if (ab.kind === 'spirit_smite' && targetUnit) {
       const sb = ENGINE.getSetBonus(hero);
       const dmg = Math.ceil(spiritBeforeSpend / 3) * sb.mult;
@@ -1822,8 +1861,6 @@
       const amt = Math.ceil(hero.maxHp / 2);
       const healed = ENGINE.applyHealing(hero, amt);
       const cleansed = ENGINE.hasEquipFlag(hero, 'restoreCleansesNegatives') ? ENGINE.cleanseNegativeStatuses(hero) : 0;
-      const d6 = DICE.rollDice('1d6').total;
-      if (d6 >= 4) hero.hasAction = true;
       const dpPct = ENGINE.getEquipBonus(hero, 'restoreDealsDmgPct');
       if (dpPct > 0 && healed > 0) {
         const opp = (targetUnit && targetUnit.uid !== hero.uid) ? targetUnit : STATE.getAllUnits().find((u) => ENGINE.canAttackTarget(st, hero, u) && ENGINE.distChebyshev(hero.x, hero.y, u.x, u.y) <= 1);
@@ -1836,13 +1873,16 @@
       }
       AUDIO.heal();
       renderer.addBurst(hero.x, hero.y, '#4ade80', 14);
-      renderer.addFloat(hero.x, hero.y, d6 >= 4 ? `+${healed} HP (KEEP TURN!)` : `+${healed} HP`, '#4ade80', true);
-      showDiceToast(d6, d6 >= 4 ? 'Restore: KEEP TURN!' : 'Restore!', `+${healed} HP${cleansed > 0 ? ` • Cleansed ${cleansed}` : ''} | d6=${d6}${d6 >= 4 ? ' (4+ → act again!)' : ''}`, d6 >= 4 ? 'crit' : 'normal');
-      STATE.addLog(`✚ ${hero.name} casts Restore (${sprCost} SPR, +${healed} HP${cleansed > 0 ? `, cleansed ${cleansed} effect${cleansed === 1 ? '' : 's'}` : ''}, d6=${d6}${d6 >= 4 ? ' — KEEPS TURN!' : ''})!`, 'heal');
+      renderer.addFloat(hero.x, hero.y, `+${healed} HP`, '#4ade80', true);
+      showDiceToast(`+${healed}`, 'Restore!', `Healed +${healed} HP${cleansed > 0 ? ` • Cleansed ${cleansed}` : ''}`, 'normal');
+      STATE.addLog(`✚ ${hero.name} casts Restore (${sprCost} SPR, +${healed} HP${cleansed > 0 ? `, cleansed ${cleansed} effect${cleansed === 1 ? '' : 's'}` : ''})!`, 'heal');
     } else if (ab.kind === 'spirit_exorcise' && targetUnit) {
       const sb = ENGINE.getSetBonus(hero);
       const rawEx = Math.min(sprCost, 30);
-      const dmg = Math.round(rawEx * sb.mult);
+      const fullDmg = Math.round(rawEx * sb.mult);
+      const d6 = DICE.rollDice('1d6').total;
+      const isFull = d6 >= 5;
+      const dmg = isFull ? fullDmg : Math.max(1, Math.ceil(fullDmg / 2));
       const dealt = ENGINE.applyDamage(st, targetUnit, dmg, hero, { isMagic: true });
       if (ENGINE.hasEquipFlag(hero, 'exorciseDrainsAllResource') && targetUnit.team === 'player') {
         const dr = ENGINE.drainUnitResource(targetUnit, Infinity);
@@ -1854,12 +1894,12 @@
           if (dr.drained > 0) STATE.addLog(`⛓ Atonement drains ${dr.drained} ${dr.label} from ${targetUnit.name}!`, 'spell');
         }
       }
-      AUDIO.crit();
-      renderer.triggerShake(7);
-      renderer.addBurst(targetUnit.x, targetUnit.y, '#fde047', 22);
-      renderer.addFloat(targetUnit.x, targetUnit.y, dealt === 0 ? 'BLOCKED!' : `-${dealt} EXORCISE`, '#fde047', true);
-      showDiceToast(dealt, 'Exorcise!', `Spent all ${sprCost} Spirit${sb.mult > 1 ? ` ×${sb.mult}` : ''} → ${dmg} dmg!`, 'crit');
-      STATE.addLog(`☀ ${hero.name} unleashes Exorcise (${sprCost} SPR) on ${targetUnit.name} for ${dealt} dmg${sb.label ? ` (${sb.label})` : ''}!`, 'crit');
+      AUDIO[isFull ? 'crit' : 'spell']();
+      renderer.triggerShake(isFull ? 7 : 4);
+      renderer.addBurst(targetUnit.x, targetUnit.y, '#fde047', isFull ? 22 : 12);
+      renderer.addFloat(targetUnit.x, targetUnit.y, dealt === 0 ? 'BLOCKED!' : `-${dealt} EXORCISE`, '#fde047', isFull);
+      showDiceToast(d6, isFull ? 'Exorcise: FULL!' : 'Exorcise: HALF', `d6=${d6} • ${isFull ? '5–6 full' : '1–4 half'} → ${dmg} dmg`, isFull ? 'crit' : 'normal');
+      STATE.addLog(`☀ ${hero.name} unleashes Exorcise (${sprCost} SPR, d6=${d6} → ${isFull ? 'FULL' : 'HALF'} dmg) on ${targetUnit.name} for ${dealt} dmg${sb.label ? ` (${sb.label})` : ''}!`, isFull ? 'crit' : 'spell');
     } else if (ab.kind === 'flat_dice_attack' && targetUnit) {
       const sb = ENGINE.getSetBonus(hero);
       const spBonus = ab.manaCost ? ENGINE.getEquipBonus(hero, 'bonusSpellDmg') : 0;
@@ -1901,9 +1941,16 @@
       } else {
         const isVoidR = ab.status === 'reincarnate' && ENGINE.hasEquipFlag(hero, 'voidReincarnate');
         const dur = isVoidR ? 99 : ((ab.status === 'reincarnate' && ENGINE.hasEquipFlag(hero, 'enhancedReincarnate')) ? 5 : (ab.duration || 2));
-        ENGINE.addStatus(hero, ab.status, dur, { ...(ab.bonusAC ? { bonusAC: ab.bonusAC } : {}), ...(isVoidR ? { voidReincarnate: true } : {}) });
+        ENGINE.addStatus(hero, ab.status, dur, { ...(ab.bonusAC ? { bonusAC: ab.bonusAC } : {}), ...(ab.charges ? { charges: ab.charges } : {}), ...(isVoidR ? { voidReincarnate: true } : {}) });
         AUDIO.spell();
-        renderer.addFloat(hero.x, hero.y, `${RULES.STATUS_INFO[ab.status]?.name || ab.status}!`, ab.color || '#60a5fa');
+        if (ab.status === 'blocking') {
+          hero.maxShieldArmor = hero.maxStamina || 10;
+          hero.shieldArmor = hero.maxShieldArmor;
+          renderer.addFloat(hero.x, hero.y, `SHIELD +${hero.shieldArmor}`, '#fbbf24', true);
+          STATE.addLog(`🛡 ${hero.name} uses Shield Block (${stmCost} STM) — gains ${hero.shieldArmor} Shield Armor for ${dur} turns (or until broken)!`, 'spell');
+        } else {
+          renderer.addFloat(hero.x, hero.y, `${RULES.STATUS_INFO[ab.status]?.name || ab.status}!`, ab.color || '#60a5fa');
+        }
       }
     } else if (ab.kind === 'heal') {
       const bonus = (ab.addLevel ? hero.level : 0) + (ab.addSpellMod ? Math.max(0, spellMod) : 0);
@@ -1992,9 +2039,10 @@
 
   function playAttackFeedback(res, target) {
     if (res.blocked) {
+      const aLeft = ENGINE.hasStatus(target, 'blocking') ? (target.shieldArmor || 0) : null;
       AUDIO.spell();
-      renderer.addFloat(target.x, target.y, '🛡 BLOCKED!', '#fde68a', true);
-      showDiceToast('0', 'Shield Block!', 'All damage absorbed!', 'crit');
+      renderer.addFloat(target.x, target.y, aLeft ? `🛡 BLOCKED! (${aLeft} left)` : '🛡 BLOCKED!', '#fde68a', true);
+      showDiceToast('0', 'Shield Block!', aLeft !== null ? `Damage absorbed (${aLeft} armor left)!` : 'All damage absorbed!', 'crit');
     } else if (!res.hit) {
       AUDIO.miss();
       renderer.addFloat(target.x, target.y, 'MISS', '#cbd5e1');
@@ -2031,7 +2079,8 @@
     if (!res?.unit) return;
     const next = res.unit;
 
-    const ambush = ENGINE.moveMonstersRandomly(st, 2);
+    // Move monsters only once at the end of all players' turns (when the round wraps)
+    const ambush = res.roundEnded ? ENGINE.moveMonstersRandomly(st, 2) : null;
     res.events?.forEach((ev) => renderer.addFloat(ev.unit.x, ev.unit.y, ev.text, ev.color));
     resetToMoveMode();
     inspectedUnitUid = next.team === 'player' ? next.uid : inspectedUnitUid;
@@ -2119,7 +2168,7 @@
     const sz = ENGINE.getSafeZoneAt(st.floor, hero.x, hero.y);
     const zoneId = sz ? sz.id : 'nw';
     const uniquePotionId = RULES.CLASS_POTIONS[hero.classId] || 'stamina_potion';
-    const alwaysPotions = ['healing_potion', uniquePotionId];
+    const alwaysPotions = ['healing_potion', uniquePotionId, 'teleport_potion'];
     const render = () => {
       const randomItems = ENGINE.getZoneShopStockForHero(st, zoneId, hero);
       openModal(`
@@ -2128,8 +2177,8 @@
           <strong style="color:#fde68a; font-size:15px;">${escapeHtml(hero.name)}: ${hero.gold}g</strong>
         </div>
         <div style="display:flex; justify-content:space-between; align-items:center; margin:8px 0 12px; padding:8px; border-radius:8px; background:rgba(74,222,128,0.08); border:1px solid rgba(74,222,128,0.3);">
-          <span style="font-size:12px;">Innkeeper’s Draft — Restore to Full HP (${hero.hp}/${hero.maxHp}) &amp; Resources</span>
-          <button class="btn btn-sm btn-success" id="shop-heal" ${hero.gold < 25 ? 'disabled' : ''}>Rest (25g)</button>
+          <span style="font-size:12px;">🛏 Rest at Inn — Restore to Full HP (${hero.hp}/${hero.maxHp}) &amp; All Resources</span>
+          <button class="btn btn-sm btn-success" id="shop-heal" ${hero.gold < 25 ? 'disabled' : ''}>Rest at Inn (25g)</button>
         </div>
 
         <div style="font-size:11px; text-transform:uppercase; color:var(--gold); margin-bottom:6px;">Potions (3 per player • Refills 3 turns after selling out)</div>
@@ -2155,10 +2204,11 @@
           ${randomItems.map((id) => {
             const d = RULES.ITEMS[id];
             if (!d) return '';
+            const buyPrice = d.id === 'teleport_potion' ? 100 : (d.rarity === 'epic' || d.rarity === 'legendary') ? 500 : d.rarity === 'rare' ? 300 : d.rarity === 'uncommon' ? 150 : d.value;
             return `<div class="spell-card" style="padding:6px 8px;">
-              <div class="sc-top"><span style="color:${rarityColor(d)};">${d.icon} ${d.name}</span><span class="sc-tag" style="color:#fde68a;">${d.value}g</span></div>
+              <div class="sc-top"><span style="color:${rarityColor(d)};">${d.icon} ${d.name}</span><span class="sc-tag" style="color:#fde68a;">${buyPrice}g</span></div>
               <div class="sc-desc" style="margin-bottom:4px;">${d.desc}</div>
-              <button class="btn btn-sm btn-primary" data-buy="${d.id}" ${hero.gold < d.value ? 'disabled' : ''}>Buy</button>
+              <button class="btn btn-sm btn-primary" data-buy="${d.id}" ${hero.gold < buyPrice ? 'disabled' : ''}>Buy</button>
             </div>`;
           }).join('')}
         </div>
@@ -2208,11 +2258,12 @@
       }));
       $('modal-card').querySelectorAll('[data-buy]').forEach((b) => b.addEventListener('click', () => {
         const d = RULES.ITEMS[b.dataset.buy];
-        if (!d || hero.gold < d.value) return;
-        hero.gold -= d.value;
+        const buyPrice = d?.id === 'teleport_potion' ? 100 : d && (d.rarity === 'epic' || d.rarity === 'legendary') ? 500 : d?.rarity === 'rare' ? 300 : d?.rarity === 'uncommon' ? 150 : (d?.value || 0);
+        if (!d || hero.gold < buyPrice) return;
+        hero.gold -= buyPrice;
         hero.inventory.push({ uid: STATE.uid('itm'), id: d.id });
         AUDIO.loot();
-        STATE.addLog(`${hero.name} buys ${d.name} for ${d.value}g.`, 'loot');
+        STATE.addLog(`${hero.name} buys ${d.name} for ${buyPrice}g.`, 'loot');
         render();
       }));
       $('modal-card').querySelectorAll('[data-sell]').forEach((b) => b.addEventListener('click', () => {
@@ -2297,7 +2348,16 @@
       a.click();
     });
     $('modal-card').querySelectorAll('[data-sv]').forEach((b) => b.addEventListener('click', () => { STATE.saveToSlot(Number(b.dataset.sv)); openSaveModal(mode); }));
-    $('modal-card').querySelectorAll('[data-ld]').forEach((b) => b.addEventListener('click', () => { if (STATE.loadFromSlot(Number(b.dataset.ld))) { closeModal(); showScreen('play'); } }));
+    $('modal-card').querySelectorAll('[data-ld]').forEach((b) => b.addEventListener('click', () => {
+      if (STATE.loadFromSlot(Number(b.dataset.ld))) {
+        duel = null;
+        $('duel-overlay')?.classList.add('hidden');
+        closeModal();
+        resetToMoveMode();
+        showScreen('play');
+        refreshAllUI();
+      }
+    }));
     $('modal-card').querySelectorAll('[data-dl]').forEach((b) => b.addEventListener('click', () => { STATE.deleteSlot(Number(b.dataset.dl)); openSaveModal(mode); }));
   }
 
@@ -2638,13 +2698,19 @@
   function statusChipsHtml(unit) {
     const sts = unit.statuses || [];
     const stacks = unit.burnStacks || [];
-    if (!sts.length && !stacks.length) return `<span style="font-size:10.5px; color:var(--text-muted);">No active effects</span>`;
+    const bStacks = unit.bleedStacks || [];
+    if (!sts.length && !stacks.length && !bStacks.length) return `<span style="font-size:10.5px; color:var(--text-muted);">No active effects</span>`;
     const stackChip = stacks.length
       ? `<span class="status-chip" style="border-color:#f97316; color:#f97316;" title="Stacking Dragonfire burn">🔥 Fire Stacks (${stacks.reduce((s, b) => s + (b.dmg || 1), 0)}/t • ${stacks.length})</span>`
       : '';
-    return stackChip + sts.map((s) => {
+    const bleedChip = bStacks.length
+      ? `<span class="status-chip" style="border-color:#e11d48; color:#fb7185;" title="Stacking Necromancer bleed">🩸 Bleed Stacks (${bStacks.reduce((s, b) => s + (b.dmg || 1), 0)}/t • ${bStacks.length})</span>`
+      : '';
+    return stackChip + bleedChip + sts.map((s) => {
       const info = RULES.STATUS_INFO[s.id];
-      const durTxt = (s.id === 'crippled' || s.id === 'malice' || s.id === 'rogue_dodge' || s.id === 'battle_rage') ? `${s.charges ?? s.duration} atk` : `${s.duration}t`;
+      const durTxt = s.id === 'blocking'
+        ? `${unit.shieldArmor || 0} arm • ${s.duration}t`
+        : (s.id === 'crippled' || s.id === 'malice' || s.id === 'rogue_dodge' || s.id === 'battle_rage') ? `${s.charges ?? s.duration} atk` : `${s.duration}t`;
       return `<span class="status-chip" style="border-color:${info?.color || '#fff'}; color:${info?.color || '#fff'};" title="${info?.desc || ''}">${info?.icon || ''} ${info?.name || s.id} (${durTxt})</span>`;
     }).join('');
   }
@@ -2742,6 +2808,7 @@
           </div>
         </div>
         ${p.classId === 'wizard' ? `<div class="duel-hp-wrap"><div style="display:flex; justify-content:space-between; font-size:11.5px;"><strong style="color:#bae6fd;">🛡 Magic Armor</strong><strong style="color:#38bdf8;">${p.magicArmor || 0} / ${p.maxMagicArmor || ENGINE.getWizardMaxMagicArmor(p)}</strong></div><div class="duel-hp-bar" style="height:10px;"><div class="duel-hp-fill" style="width:${Math.max(0, Math.min(100, ((p.magicArmor || 0) / Math.max(1, p.maxMagicArmor || ENGINE.getWizardMaxMagicArmor(p))) * 100))}%; background:linear-gradient(90deg,#0369a1,#38bdf8);"></div></div></div>` : ''}
+        ${(ENGINE.hasStatus(p, 'blocking') && (p.shieldArmor || 0) > 0) ? `<div class="duel-hp-wrap"><div style="display:flex; justify-content:space-between; font-size:11.5px;"><strong style="color:#fde68a;">🛡 Shield Armor (${ENGINE.getStatus(p, 'blocking')?.duration || 0}t)</strong><strong style="color:#fbbf24;">${p.shieldArmor || 0} / ${p.maxShieldArmor || p.maxStamina || p.shieldArmor}</strong></div><div class="duel-hp-bar" style="height:10px;"><div class="duel-hp-fill" style="width:${Math.max(0, Math.min(100, ((p.shieldArmor || 0) / Math.max(1, p.maxShieldArmor || p.maxStamina || 1)) * 100))}%; background:linear-gradient(90deg,#b45309,#fbbf24);"></div></div></div>` : ''}
         ${(p.maxHolyArmor || ENGINE.getHolyArmorMax(p)) > 0 ? `<div class="duel-hp-wrap"><div style="display:flex; justify-content:space-between; font-size:11.5px;"><strong style="color:#fef08a;">✨ Holy Armor</strong><strong style="color:#facc15;">${p.holyArmor || 0} / ${p.maxHolyArmor || ENGINE.getHolyArmorMax(p)}</strong></div><div class="duel-hp-bar" style="height:10px;"><div class="duel-hp-fill" style="width:${Math.max(0, Math.min(100, ((p.holyArmor || 0) / Math.max(1, p.maxHolyArmor || ENGINE.getHolyArmorMax(p))) * 100))}%; background:linear-gradient(90deg,#ca8a04,#fde047);"></div></div></div>` : ''}
         ${p.usesStamina ? `<div class="duel-hp-wrap"><div style="display:flex; justify-content:space-between; font-size:11.5px;"><strong style="color:#fde68a;">⚡ Stamina</strong><strong style="color:#fbbf24;">${p.stamina} / ${p.maxStamina}</strong></div><div class="duel-hp-bar" style="height:12px;"><div class="duel-hp-fill" style="width:${Math.max(0, Math.min(100, (p.stamina / Math.max(1, p.maxStamina)) * 100))}%; background:linear-gradient(90deg,#b45309,#fbbf24);"></div></div></div>` : ''}
         ${p.usesSpirit ? `<div class="duel-hp-wrap"><div style="display:flex; justify-content:space-between; font-size:11.5px;"><strong style="color:#bae6fd;">✨ Spirit</strong><strong style="color:#38bdf8;">${p.spirit} / ${p.maxSpirit}</strong></div><div class="duel-hp-bar" style="height:12px;"><div class="duel-hp-fill" style="width:${Math.max(0, Math.min(100, (p.spirit / Math.max(1, p.maxSpirit)) * 100))}%; background:linear-gradient(90deg,#0284c7,#38bdf8);"></div></div></div>` : ''}
@@ -2817,20 +2884,20 @@
                 const wp = ENGINE.hasEquipFlag(p, 'wolfUsesAvailableFocus');
                 const pct = wp ? Math.min(1, focCost / Math.max(1, p.maxFocus || 10)) : 1;
                 const estHp = Math.max(1, Math.round(bHp * pct));
-                dynamicDesc = wp ? `Costs available Focus (${focCost}): ${cName} (${estHp} HP — ${Math.round(pct * 100)}%, ${bDmg} dmg/t).` : `Costs MAX Focus (${focCost}): ${cName} (${bHp} HP, ${bDmg} dmg/t)${isBear ? ' [1.5× stats]' : ''}.`;
+                dynamicDesc = wp ? `Costs available Focus (${focCost}): ${cName} (${estHp} HP — ${Math.round(pct * 100)}%, ${bDmg} dmg/t, 70% acc).` : `Costs MAX Focus (${focCost}): ${cName} (${bHp} HP, ${bDmg} dmg/t, 70% acc)${isBear ? ' [1.5× stats]' : ''}.`;
               } else if (ab.kind === 'bleed_chain') {
                 const notes = [];
                 if (ENGINE.getEquipBonus(p, 'bleedRestoresCor') > 0) notes.push(`+${ENGINE.getEquipBonus(p, 'bleedRestoresCor')} COR`);
                 if (ENGINE.hasEquipFlag(p, 'bleedHealsCaster')) notes.push('heals caster');
-                dynamicDesc = `${ENGINE.getBaseWeaponDamage(p, pw)} dmg + roll d6 (5–6 chains!)${notes.length ? ` • ${notes.join(' • ')}` : ''}.`;
+                dynamicDesc = `1 dmg + roll d6 (5–6 adds +1 Bleed/t × 2t, stacks!)${notes.length ? ` • ${notes.join(' • ')}` : ''}.`;
               } else if (ab.kind === 'necro_shadowbolt') dynamicDesc = `Deals ${ab.flatDmg || 10} base dmg (Amulet of Shadows).`;
               else if (ab.kind === 'malice_attack') dynamicDesc = ENGINE.hasEquipFlag(p, 'maliceFullReflect') ? `3 dmg; opponent reflects 100% of next attack (Deathstaff)!` : ab.desc;
               else if (ab.kind === 'discourage_debuff') dynamicDesc = ENGINE.hasEquipFlag(p, 'enhancedDiscourage') ? `3 dmg; target deals 25% dmg for 2 turns (Fearmonger)!` : ab.desc;
-              else if (ab.kind === 'portal_escape') dynamicDesc = `Costs ${manaCost} MP (½ of ${p.maxMana} max Mana) to escape to any Safe Zone.`;
-              else if (ab.kind === 'restore_magic_armor') dynamicDesc = `Refills Magic Armor to ${ENGINE.getWizardMaxMagicArmor(p)} (½ of ${p.maxHp} max HP).`;
+              else if (ab.kind === 'portal_escape') dynamicDesc = `Costs ${manaCost} MP to escape to any Safe Zone.`;
+              else if (ab.kind === 'restore_magic_armor') dynamicDesc = `Refills Magic Armor to ${ENGINE.getWizardMaxMagicArmor(p)} (⅓ of ${p.maxHp} max HP, rounded up).`;
               else if (ab.kind === 'rogue_dodge_buff') dynamicDesc = `70% chance to dodge the next 2 incoming attacks!`;
               else if (ab.kind === 'flurry_3d6') dynamicDesc = ENGINE.hasEquipFlag(p, 'fullBladeFlurry') ? `Roll d6 three times; FULL dmg per die (Cloak of Fury)!` : ab.desc;
-              else if (ab.kind === 'quick_jab_attack') dynamicDesc = ENGINE.hasEquipFlag(p, 'quickJabTwicePerTurn') ? `Strike + d6 (2+ FREE atk) • 2×/turn (Assassin's Boots)!` : ab.desc;
+              else if (ab.kind === 'quick_jab_attack') dynamicDesc = ENGINE.hasEquipFlag(p, 'quickJabTwicePerTurn') ? `Strike + d6 (4–6 FREE atk) • 2×/turn (Assassin's Boots)!` : ab.desc;
               else if (ab.kind === 'cripple_debuff') dynamicDesc = ENGINE.hasEquipFlag(p, 'enhancedCripple') ? `Serrated Blade: Opponent’s next 3 attacks deal 25% dmg!` : ab.desc;
               else if (ab.id === 'necro_reincarnate') {
                 const isV = ENGINE.hasEquipFlag(p, 'voidReincarnate');
@@ -2850,11 +2917,11 @@
                 const notes = [];
                 if (ENGINE.getEquipBonus(p, 'restoreDealsDmgPct') > 0) notes.push('25% dmg to foe');
                 if (ENGINE.hasEquipFlag(p, 'restoreCleansesNegatives')) notes.push('cleanses negatives');
-                dynamicDesc = `Heal +${Math.ceil(p.maxHp / 2)} HP + d6 (4–6 keeps turn!)${notes.length ? ` • ${notes.join(' • ')}` : ''}.`;
+                dynamicDesc = `Heal +${Math.ceil(p.maxHp / 2)} HP (ends turn)${notes.length ? ` • ${notes.join(' • ')}` : ''}.`;
               } else if (ab.kind === 'spirit_exorcise') {
                 const drAll = ENGINE.hasEquipFlag(p, 'exorciseDrainsAllResource');
                 const exRaw = exRem ? Math.min(p.spirit || 0, 30) : Math.min(p.maxSpirit || 0, 30);
-                dynamicDesc = `${exRem ? `Spends remaining ${p.spirit || 0} SPR` : `Spends all ${p.maxSpirit} Spirit`} for ${exRaw} base dmg (cap 30)${drAll ? ' + drains ALL foe resources!' : '!'}`;
+                dynamicDesc = `${exRem ? `Spends remaining ${p.spirit || 0} SPR` : `Spends all ${p.maxSpirit} Spirit`} (${exRaw} base, cap 30): d6 5–6 full / 1–4 ½ dmg${drAll ? ' + drains ALL foe resources!' : '!'}`;
               }
               return `<button class="duel-ab-item" ${isInteractive ? `data-da-ab="${id}"` : ''} ${disabledAttr(isSilenced || cd > 0 || noSlot || noStam || noDex || noCor || noFoc || noSpr || noMana || noAct || usedOnce)}>
                 <div class="duel-ab-head"><strong>${ab.icon} ${ab.name}</strong><span class="sc-tag" style="${ab.staminaCost ? 'background:rgba(251,191,36,0.2);color:#fde68a;' : dexCost > 0 ? 'background:rgba(74,222,128,0.2);color:#bbf7d0;' : p.usesCorruption ? 'background:rgba(192,132,252,0.2);color:#f3e8ff;' : p.usesFocus ? 'background:rgba(245,158,11,0.2);color:#fde68a;' : sprCost > 0 ? 'background:rgba(56,189,248,0.2);color:#bae6fd;' : p.usesMana ? 'background:rgba(96,165,250,0.2);color:#bfdbfe;' : ''}">${isSilenced ? 'SILENCED' : usedOnce ? 'USED' : cd > 0 ? `CD ${cd}` : costLabel}</span></div>
@@ -2904,7 +2971,8 @@
     const inv = (hero.inventory || []).map((it) => ({ uid: it.uid, id: it.id, data: RULES.ITEMS[it.id] })).filter((x) => x.data);
     const hpPotions = inv.filter((x) => x.data.effect === 'heal');
     const uniquePotions = inv.filter((x) => x.id === uniquePotId || x.data.effect === uniquePotMeta.effect);
-    const otherConsumables = inv.filter((x) => x.data.slot === 'consumable' && !x.data.bottleColor && !String(x.data.effect || '').startsWith('restore_') && !['heal', 'cure_poison'].includes(x.data.effect));
+    const teleportPotions = inv.filter((x) => x.data.effect === 'teleport_safe_zone');
+    const otherConsumables = inv.filter((x) => x.data.slot === 'consumable' && !x.data.bottleColor && !String(x.data.effect || '').startsWith('restore_') && !['heal', 'cure_poison', 'teleport_safe_zone'].includes(x.data.effect));
 
     let bannerHtml = '';
     if (duel.ended === 'win') {
@@ -2968,15 +3036,20 @@
                  </div>`
             }
             <div class="potion-tray">
-              <button class="potion-bottle-btn red" id="pot-red" ${!canAct || !hero.hasBonusAction || !hpPotions.length ? 'disabled' : ''} title="Health Potion (Bonus Action): Restore HP">
+              <button class="potion-bottle-btn red" id="pot-red" ${!canAct || !hero.hasAction || !hpPotions.length ? 'disabled' : ''} title="Health Potion (Ends Turn): Restore HP">
                 <span class="potion-qty">×${hpPotions.length}</span>
                 ${potionBottleSvg('red')}
                 <span class="potion-lbl" style="color:#fca5a5;">HEALTH</span>
               </button>
-              <button class="potion-bottle-btn ${uniquePotColor}" id="pot-unique" ${!canAct || !hero.hasBonusAction || !uniquePotions.length ? 'disabled' : ''} title="${uniquePotMeta.name} (Bonus Action): ${uniquePotMeta.desc}">
+              <button class="potion-bottle-btn ${uniquePotColor}" id="pot-unique" ${!canAct || !hero.hasAction || !uniquePotions.length ? 'disabled' : ''} title="${uniquePotMeta.name} (Ends Turn): ${uniquePotMeta.desc}">
                 <span class="potion-qty">×${uniquePotions.length}</span>
                 ${potionBottleSvg(uniquePotColor)}
                 <span class="potion-lbl" style="color:${uniquePotTextCol};">${uniquePotLabel}</span>
+              </button>
+              <button class="potion-bottle-btn purple" id="pot-teleport" ${!canAct || !hero.hasAction || !teleportPotions.length ? 'disabled' : ''} title="Potion of Teleporting (Ends Turn): Escape combat to any corner Safe Zone">
+                <span class="potion-qty">×${teleportPotions.length}</span>
+                ${potionBottleSvg('purple')}
+                <span class="potion-lbl" style="color:#d8b4fe;">TELEPORT</span>
               </button>
             </div>
           </div>
@@ -3029,12 +3102,109 @@
     `;
 
     if (duel.ended === 'win') {
+      const ls = duel.lootSummary || { name: monster.name, gold: 0, items: [], itemEntries: [], autoLooted: true, isBoss: false };
+      const wonGame = STATE.getState().screen === 'victory';
+      const classSlots = ENGINE.getClassGearSlots(hero.classId);
+      const rawEntries = Array.isArray(ls.itemEntries) && ls.itemEntries.length
+        ? ls.itemEntries
+        : (ls.items || []).map((nm) => {
+            const match = Object.values(RULES.ITEMS).find((it) => it && it.name === nm);
+            return { uid: null, id: match ? match.id : null, fallbackName: nm };
+          });
+      const canActEquip = !isOnline() || isMyTurn(hero);
+      const cardsHtml = rawEntries.length
+        ? `<div class="victory-loot-grid">${rawEntries.map((entry, idx) => {
+            const d = entry.id ? RULES.ITEMS[entry.id] : null;
+            if (!d) {
+              return `<div class="victory-loot-card"><div class="victory-loot-name">${escapeHtml(entry.fallbackName || entry.id || 'Item')}</div><div class="victory-loot-desc">${ls.autoLooted ? 'Added to your pack.' : 'Dropped on the map tile.'}</div></div>`;
+            }
+            const isGear = ['weapon', 'armor', 'helmet', 'boots', 'ring', 'amulet', 'shield'].includes(d.slot);
+            const fitsClass = isGear && classSlots.includes(d.slot) && ENGINE.canClassUseItem(hero.classId, d);
+            const isEquipped = !!entry.equipped;
+            const inInv = !!entry.uid && (hero.inventory || []).some((it) => it.uid === entry.uid);
+            const canEquipNow = ls.autoLooted && fitsClass && !isEquipped && inInv && canActEquip;
+            const curEq = fitsClass ? RULES.ITEMS[hero.equipment?.[d.slot]] : null;
+            const allowedTxt = Array.isArray(d.allowedClasses)
+              ? d.allowedClasses.map((c) => RULES.CLASSES[c]?.name || c).join(' / ')
+              : d.allowedClass ? (RULES.CLASSES[d.allowedClass]?.name || d.allowedClass) : '';
+            const statusTag = isEquipped
+              ? `<span class="badge" style="color:#4ade80; border:1px solid #4ade80;">✓ Equipped</span>`
+              : !ls.autoLooted
+                ? `<span class="badge" style="color:#fde68a; border:1px solid rgba(250,204,21,0.5);">On Map Tile</span>`
+                : isGear && !fitsClass
+                  ? `<span class="badge" style="color:var(--text-muted); border:1px solid rgba(255,255,255,0.2);">${allowedTxt ? `For ${escapeHtml(allowedTxt)}` : 'Other Class'}</span>`
+                  : d.slot === 'misc'
+                    ? `<span class="badge" style="color:#fde68a; border:1px solid rgba(250,204,21,0.4);">Sell at Shop</span>`
+                    : `<span class="badge" style="color:#93c5fd; border:1px solid rgba(147,197,253,0.4);">In Pack</span>`;
+            const footerHtml = isEquipped
+              ? `<span class="victory-loot-compare" style="color:#86efac;">Equipped in ${escapeHtml(slotLabel(d.slot))} slot!</span><button class="btn btn-sm" disabled>✓ Equipped</button>`
+              : canEquipNow
+                ? `<span class="victory-loot-compare">${curEq ? `Replaces: ${escapeHtml(curEq.name)}` : `Empty ${escapeHtml(slotLabel(d.slot))} slot`}</span><button class="btn btn-sm btn-success" data-loot-equip="${idx}">Equip</button>`
+                : `<span class="victory-loot-compare">${ls.autoLooted ? 'Saved in your inventory.' : 'Move onto tile to collect.'}</span>${statusTag}`;
+            return `<div class="victory-loot-card ${isEquipped ? 'equipped' : canEquipNow ? 'equippable' : ''}" style="border-color:${isEquipped ? '#4ade80' : canEquipNow ? 'rgba(74,222,128,0.55)' : `${rarityColor(d)}66`};">
+              <div class="victory-loot-card-top">
+                <div class="victory-loot-name" style="color:${rarityColor(d)};">${d.icon || '📦'} ${escapeHtml(d.name)}</div>
+                <span class="sc-tag" style="color:${rarityColor(d)}; flex-shrink:0;">${escapeHtml(slotLabel(d.slot).toUpperCase())}</span>
+              </div>
+              <div class="victory-loot-desc">${escapeHtml(d.desc || '')}</div>
+              <div class="victory-loot-footer">${footerHtml}</div>
+            </div>`;
+          }).join('')}</div>`
+        : `<div class="victory-loot-empty">${ls.isBoss ? '👑 You slayed Malakor the Evil Wizard and claimed victory!' : 'No items dropped from this battle.'}</div>`;
+
+      root.innerHTML = `
+        <div class="victory-loot-modal">
+          <div class="victory-loot-header">
+            <div class="victory-loot-title">🏆 VICTORY — ${escapeHtml(monster.name)} Defeated!</div>
+            <div class="victory-loot-sub">${ls.isBoss ? 'The dungeon bows before its champion!' : ls.isPvp ? 'PvP spoils taken directly into your inventory!' : ls.autoLooted ? 'Loot collected directly into your inventory!' : 'Ranged kill — loot dropped on the battlefield tile!'}</div>
+            <div class="victory-loot-gold">🪙 +${ls.gold || 0} Gold</div>
+          </div>
+          ${cardsHtml}
+          <div class="victory-loot-actions">
+            <button class="btn btn-primary" id="duel-finish-win">${wonGame ? '👑 View Winner Leaderboard →' : duel.isAmbush ? 'Continue →' : 'End Turn →'}</button>
+          </div>
+        </div>
+      `;
+
+      root.querySelectorAll('[data-loot-equip]').forEach((btn) => btn.addEventListener('click', () => {
+        const entry = rawEntries[Number(btn.dataset.lootEquip)];
+        if (!entry || !entry.uid || !entry.id) return;
+        const idx = (hero.inventory || []).findIndex((i) => i.uid === entry.uid);
+        if (idx < 0) return;
+        const candidate = RULES.ITEMS[hero.inventory[idx].id];
+        if (!candidate || !classSlots.includes(candidate.slot) || !ENGINE.canClassUseItem(hero.classId, candidate)) {
+          AUDIO.miss();
+          return;
+        }
+        const oldId = hero.equipment[candidate.slot];
+        hero.equipment[candidate.slot] = candidate.id;
+        hero.inventory.splice(idx, 1);
+        let returnedEntry = null;
+        if (oldId) {
+          returnedEntry = { uid: STATE.uid('itm'), id: oldId };
+          hero.inventory.push(returnedEntry);
+        }
+        for (const other of rawEntries) {
+          if (other !== entry && other.id && RULES.ITEMS[other.id]?.slot === candidate.slot) {
+            if (other.equipped && returnedEntry && other.id === oldId) other.uid = returnedEntry.uid;
+            other.equipped = false;
+          }
+        }
+        entry.equipped = true;
+        ENGINE.recalcDerivedPools(hero);
+        AUDIO.loot();
+        STATE.addLog(`${hero.name} equips ${candidate.name} (${slotLabel(candidate.slot)}) from battle loot!`, 'loot');
+        refreshAllUI();
+        renderDuel();
+        if (isOnline()) broadcastOnlineNow();
+      }));
+
       $('duel-finish-win').addEventListener('click', () => {
-        const wonGame = STATE.getState().screen === 'victory';
+        const wasWonGame = STATE.getState().screen === 'victory';
         const wasAmbush = duel.isAmbush;
         duel = null;
         $('duel-overlay').classList.add('hidden');
-        if (wonGame) { showVictoryScreen(); if (isOnline()) broadcastOnlineNow(); }
+        if (wasWonGame) { showVictoryScreen(); if (isOnline()) broadcastOnlineNow(); }
         else if (wasAmbush) {
           refreshAllUI();
           if (isOnline()) broadcastOnlineNow();
@@ -3080,6 +3250,7 @@
     });
     bind('pot-red', () => canAct && hpPotions.length && performDuelConsumable(hpPotions[0].uid));
     bind('pot-unique', () => canAct && uniquePotions.length && performDuelConsumable(uniquePotions[0].uid));
+    bind('pot-teleport', () => canAct && teleportPotions.length && performDuelConsumable(teleportPotions[0].uid));
 
     root.querySelectorAll('[data-da-ab]').forEach((b) => b.addEventListener('click', () => canAct && performDuelAbility(b.dataset.daAb, false, null)));
     root.querySelectorAll('[data-da-item]').forEach((b) => b.addEventListener('click', () => canAct && performDuelConsumable(b.dataset.daItem)));
@@ -3102,6 +3273,13 @@
             if (duel.monster.hp <= 0) break;
             const wf = duel.hero.wolves[wi];
             if (wf.isSprite) continue;
+            if (wf.accuracy !== undefined && wf.accuracy < 100) {
+              const accRoll = DICE.randInt(1, 100);
+              if (accRoll > wf.accuracy) {
+                duelLog(`${wf.icon || '🐺'} ${duel.hero.name}’s ${wf.name}${duel.hero.wolves.length > 1 ? ` ${wi + 1}` : ''} misses ${duel.monster.name}! (${accRoll}/100 > ${wf.accuracy}%)`, 'miss');
+                continue;
+              }
+            }
             const wDmg = wf.dynamicBaseDmg ? ENGINE.getBaseWeaponDamage(duel.hero) : wf.dmg;
             const dealt = ENGINE.applyDamage(st, duel.monster, wDmg, duel.hero);
             duelLog(`${wf.icon || '🐺'} ${duel.hero.name}’s ${wf.name}${duel.hero.wolves.length > 1 ? ` ${wi + 1}` : ''} ${wf.isDemon ? 'strikes' : 'bites'} ${duel.monster.name} for ${dealt} dmg!`, 'hit');
@@ -3298,7 +3476,7 @@
       return;
     }
     if (ab.kind === 'portal_escape') {
-      const pCost = ab.manaCostHalfMax ? Math.ceil((hero.maxMana || 10) / 2) : (ab.manaCost || 0);
+      const pCost = ab.manaCostHalfMax ? Math.ceil((hero.maxMana || 10) / 2) : ENGINE.getAbilityCost(hero, ab.manaCost || 0);
       if (pCost > 0 && !ENGINE.hasMana(hero, pCost)) {
         AUDIO.miss();
         duelLog(`Not enough Mana for Summon Portal (need ${pCost}, have ${hero.mana || 0}).`, 'miss');
@@ -3416,10 +3594,10 @@
       const d6 = DICE.rollDice('1d6').total;
       hero.quickJabUsesThisTurn = (hero.quickJabUsesThisTurn || 0) + 1;
       hero.usedQuickJabThisTurn = hero.quickJabUsesThisTurn >= (ENGINE.hasEquipFlag(hero, 'quickJabTwicePerTurn') ? 2 : 1);
-      if (d6 >= 2) hero.hasAction = true; // FREE ATTACK on 2+!
-      AUDIO[d6 >= 2 ? 'crit' : 'hit']();
-      duelLog(`⚡ ${hero.name} uses Quick Jab (${dexCost} DEX) — ${dealt} dmg${sbTag}! Rolled d6 = ${d6}${d6 >= 2 ? ' → FREE ATTACK! Go again!' : '.'}`, d6 >= 2 ? 'crit' : 'hit');
-      showDiceToast(d6, d6 >= 2 ? 'FREE ATTACK!' : 'Quick Jab', `d6 = ${d6}${d6 >= 2 ? ' (2+!)' : ' (rolled 1)'}`, d6 >= 2 ? 'crit' : 'normal');
+      if (d6 >= 4) hero.hasAction = true; // FREE ATTACK on 4–6!
+      AUDIO[d6 >= 4 ? 'crit' : 'hit']();
+      duelLog(`⚡ ${hero.name} uses Quick Jab (${dexCost} DEX) — ${dealt} dmg${sbTag}! Rolled d6 = ${d6}${d6 >= 4 ? ' → FREE ATTACK! Go again!' : '.'}`, d6 >= 4 ? 'crit' : 'hit');
+      showDiceToast(d6, d6 >= 4 ? 'FREE ATTACK!' : 'Quick Jab', `d6 = ${d6}${d6 >= 4 ? ' (4–6!)' : ' (need 4–6)'}`, d6 >= 4 ? 'crit' : 'normal');
       duelFlash('monster', 'flash-hit');
       triggerRogueWeaponProcs(hero, monster, false, true, true);
     } else if (ab.kind === 'cripple_debuff') {
@@ -3446,18 +3624,18 @@
       duelFlash('monster', 'flash-hit');
       triggerRogueWeaponProcs(hero, monster, false, true, true);
     } else if (ab.kind === 'bleed_chain') {
-      const perHit = ENGINE.getBaseWeaponDamage(hero) * sb.mult;
-      let total = 0;
-      const rolls = [];
-      let safety = 0;
-      while (safety++ < 3) {
-        const dealt = ENGINE.applyDamage(st, monster, perHit, hero, { isMagic: true });
-        total += dealt;
-        if (monster.hp <= 0) break;
-        const r = DICE.rollDice('1d6').total;
-        rolls.push(r);
-        if (r < 5) break;
+      const dealt = ENGINE.applyDamage(st, monster, 1, hero, { isMagic: true });
+      let r = null;
+      let stacked = false;
+      if (monster.hp > 0) {
+        r = DICE.rollDice('1d6').total;
+        if (r >= 5) {
+          monster.bleedStacks = monster.bleedStacks || [];
+          monster.bleedStacks.push({ dmg: 1, turns: 2 });
+          stacked = true;
+        }
       }
+      const stackCount = (monster.bleedStacks || []).length;
       const corGain = ENGINE.getEquipBonus(hero, 'bleedRestoresCor');
       if (corGain > 0 && hero.usesCorruption) {
         const beforeC = hero.corruption || 0;
@@ -3465,14 +3643,13 @@
         const gainedC = hero.corruption - beforeC;
         if (gainedC > 0) duelLog(`😈 Demon's Curse restores +${gainedC} Corruption!`, 'spell');
       }
-      if (total > 0 && ENGINE.hasEquipFlag(hero, 'bleedHealsCaster')) {
-        const healed = ENGINE.applyHealing(hero, total);
+      if (dealt > 0 && ENGINE.hasEquipFlag(hero, 'bleedHealsCaster')) {
+        const healed = ENGINE.applyHealing(hero, dealt);
         if (healed > 0) duelLog(`💜 Soulsteal heals ${hero.name} for +${healed} HP!`, 'heal');
       }
-      AUDIO[rolls.length > 1 ? 'crit' : 'spell']();
-      const hitsText = rolls.length > 1 ? ` × ${rolls.length} hits` : '';
-      duelLog(`🩸 ${hero.name} casts Bleed (${perHit}/hit${sbTag}${hitsText})! Rolled d6: [${rolls.join(' → ')}] = ${total} total dmg!`, rolls.length > 1 ? 'crit' : 'spell');
-      showDiceToast(total, `Bleed${hitsText}`, `d6: [${rolls.join(', ')}]${sbTag}`, rolls.length > 1 ? 'crit' : 'normal');
+      AUDIO[stacked ? 'crit' : 'spell']();
+      duelLog(`🩸 ${hero.name} casts Bleed for ${dealt} dmg${r ? ` (d6=${r}${stacked ? ` → +1 Bleed/t for 2t • ${stackCount} stack${stackCount === 1 ? '' : 's'}!` : ''})` : ''}!`, stacked ? 'crit' : 'spell');
+      showDiceToast(r ?? dealt, stacked ? 'Bleed! (+1 Stack)' : 'Bleed', r ? `1 dmg • d6=${r}${stacked ? ` → +1 bleed/t × 2t` : ''}` : `${dealt} dmg`, stacked ? 'crit' : 'normal');
       duelFlash('monster', 'flash-hit');
     } else if (ab.kind === 'necro_shadowbolt') {
       const dealt = ENGINE.applyDamage(st, monster, (ab.flatDmg || 10) * sb.mult, hero, { isMagic: true });
@@ -3595,7 +3772,7 @@
       if (ENGINE.hasEquipFlag(hero, 'doubleWolfOn56')) {
         const d6 = DICE.rollDice('1d6').total;
         rollTag = ` (Beastmaster d6=${d6}${d6 >= 5 ? ' → DOUBLE!' : ''})`;
-        if (d6 >= 5) { count = 2; wolfHp = 15; wolfDmg = 6; }
+        if (d6 >= 5) { count = 2; wolfHp = 15; wolfDmg = 3; }
         showDiceToast(d6, d6 >= 5 ? 'DOUBLE WOLVES!' : 'Summon Wolf', d6 >= 5 ? '2 Wolves × 15 HP!' : `1 Wolf × ${wolfHp} HP`, d6 >= 5 ? 'crit' : 'normal');
       }
       if (ENGINE.hasEquipFlag(hero, 'wolfUsesAvailableFocus')) {
@@ -3605,9 +3782,9 @@
       }
       const cName = isBear ? 'Bear' : 'Wolf';
       const cIcon = isBear ? '🐻' : '🐺';
-      hero.wolves = Array.from({ length: count }, () => ({ name: cName, icon: cIcon, hp: wolfHp, maxHp: wolfHp, dmg: wolfDmg }));
+      hero.wolves = Array.from({ length: count }, () => ({ name: cName, icon: cIcon, hp: wolfHp, maxHp: wolfHp, dmg: wolfDmg, accuracy: 70 }));
       AUDIO.spell();
-      duelLog(`${cIcon} ${hero.name} spends ${focCost} Focus to summon ${count === 2 ? `2 ${cName}s (${wolfHp} HP, ${wolfDmg} dmg/t each)` : `1 ${cName} (${wolfHp} HP, ${wolfDmg} dmg/t)`}${rollTag}!`, 'crit');
+      duelLog(`${cIcon} ${hero.name} spends ${focCost} Focus to summon ${count === 2 ? `2 ${cName}s (${wolfHp} HP, ${wolfDmg} dmg/t, 70% acc each)` : `1 ${cName} (${wolfHp} HP, ${wolfDmg} dmg/t, 70% acc)`}${rollTag}!`, 'crit');
       duelFlash('hero', 'flash-heal');
     } else if (ab.kind === 'spirit_smite') {
       const dmg = Math.ceil(spiritBeforeSpend / 3) * sb.mult;
@@ -3636,8 +3813,6 @@
       const amt = Math.ceil(hero.maxHp / 2);
       const healed = ENGINE.applyHealing(hero, amt);
       const cleansed = ENGINE.hasEquipFlag(hero, 'restoreCleansesNegatives') ? ENGINE.cleanseNegativeStatuses(hero) : 0;
-      const d6 = DICE.rollDice('1d6').total;
-      if (d6 >= 4) hero.hasAction = true;
       const dpPct = ENGINE.getEquipBonus(hero, 'restoreDealsDmgPct');
       if (dpPct > 0 && healed > 0 && monster.hp > 0) {
         const rDmg = Math.max(1, Math.ceil(healed * dpPct));
@@ -3645,13 +3820,16 @@
         duelLog(`✨ Divine Protection deals ${rDealt} holy dmg (25% of ${healed} healed) to ${monster.name}!`, 'spell');
         duelFlash('monster', 'flash-hit');
       }
-      AUDIO[d6 >= 4 ? 'crit' : 'heal']();
-      duelLog(`✚ ${hero.name} uses Restore (${sprCost} SPR) — +${healed} HP${cleansed > 0 ? ` • Cleansed ${cleansed} negative effect${cleansed === 1 ? '' : 's'}!` : ''}! Rolled d6=${d6}${d6 >= 4 ? ' → KEEP TURN! Go again!' : '.'}`, d6 >= 4 ? 'crit' : 'heal');
-      showDiceToast(d6, d6 >= 4 ? 'Restore: KEEP TURN!' : 'Restore', `+${healed} HP${cleansed > 0 ? ` • -${cleansed} debuff` : ''} | d6=${d6}${d6 >= 4 ? ' (4+!)' : ''}`, d6 >= 4 ? 'crit' : 'normal');
+      AUDIO.heal();
+      duelLog(`✚ ${hero.name} uses Restore (${sprCost} SPR) — +${healed} HP${cleansed > 0 ? ` • Cleansed ${cleansed} negative effect${cleansed === 1 ? '' : 's'}!` : ''}. Turn ends.`, 'heal');
+      showDiceToast(`+${healed}`, 'Restore', `+${healed} HP${cleansed > 0 ? ` • -${cleansed} debuff` : ''} (ends turn)`, 'normal');
       duelFlash('hero', 'flash-heal');
     } else if (ab.kind === 'spirit_exorcise') {
       const rawEx = Math.min(sprCost, 30);
-      const dmg = Math.round(rawEx * sb.mult);
+      const fullDmg = Math.round(rawEx * sb.mult);
+      const d6 = DICE.rollDice('1d6').total;
+      const isFull = d6 >= 5;
+      const dmg = isFull ? fullDmg : Math.max(1, Math.ceil(fullDmg / 2));
       const dealt = ENGINE.applyDamage(st, monster, dmg, hero, { isMagic: true });
       if (ENGINE.hasEquipFlag(hero, 'exorciseDrainsAllResource') && monster.team === 'player') {
         const dr = ENGINE.drainUnitResource(monster, Infinity);
@@ -3663,8 +3841,9 @@
           if (dr.drained > 0) duelLog(`⛓ Atonement drains ${dr.drained} ${dr.label} from ${monster.name}!`, 'spell');
         }
       }
-      AUDIO.crit();
-      duelLog(`☀ ${hero.name} unleashes Exorcise (${sprCost} SPR${exRem ? ' — remaining Spirit!' : ' — all Spirit!'}) for ${dealt} dmg${sbTag}!`, 'crit');
+      AUDIO[isFull ? 'crit' : 'spell']();
+      duelLog(`☀ ${hero.name} unleashes Exorcise (${sprCost} SPR${exRem ? ' — remaining Spirit' : ' — all Spirit'}, d6=${d6} → ${isFull ? 'FULL' : 'HALF'} dmg) for ${dealt} dmg${sbTag}!`, isFull ? 'crit' : 'spell');
+      showDiceToast(d6, isFull ? 'Exorcise: FULL!' : 'Exorcise: HALF', `d6=${d6} • ${isFull ? '5–6 full' : '1–4 half'} → ${dmg} dmg`, isFull ? 'crit' : 'normal');
       duelFlash('monster', 'flash-hit');
     } else if (ab.kind === 'flat_dice_attack') {
       const spBonus = ab.manaCost ? ENGINE.getEquipBonus(hero, 'bonusSpellDmg') : 0;
@@ -3701,11 +3880,15 @@
       } else {
         const isVoidR = ab.status === 'reincarnate' && ENGINE.hasEquipFlag(hero, 'voidReincarnate');
         const dur = isVoidR ? 99 : ((ab.status === 'reincarnate' && ENGINE.hasEquipFlag(hero, 'enhancedReincarnate')) ? 5 : (ab.duration || 2));
-        ENGINE.addStatus(hero, ab.status, dur, { ...(ab.bonusAC ? { bonusAC: ab.bonusAC } : {}), ...(isVoidR ? { voidReincarnate: true } : {}) });
+        ENGINE.addStatus(hero, ab.status, dur, { ...(ab.bonusAC ? { bonusAC: ab.bonusAC } : {}), ...(ab.charges ? { charges: ab.charges } : {}), ...(isVoidR ? { voidReincarnate: true } : {}) });
+        if (ab.status === 'blocking') {
+          hero.maxShieldArmor = hero.maxStamina || 10;
+          hero.shieldArmor = hero.maxShieldArmor;
+        }
         AUDIO.spell();
         duelLog(
           ab.status === 'blocking'
-            ? `🛡 ${hero.name} uses Shield Block (${stmCost} STM) — absorbs ALL damage from the next attack!`
+            ? `🛡 ${hero.name} uses Shield Block (${stmCost} STM) — gains ${hero.shieldArmor} Shield Armor for ${dur} turns (or until broken)! Excess dmg hits HP.`
             : ab.status === 'reincarnate'
               ? `☠ ${hero.name} casts Reincarnate (${corCost} COR) — ${isVoidR ? 'all fight, revives at 30% HP & COR (Voidrobe)' : `${dur} turns, revives at ${ENGINE.hasEquipFlag(hero, 'enhancedReincarnate') ? '75% HP & COR (Deathrobe)' : '50% HP & COR'}`}!`
               : `${hero.name} casts ${ab.name} (${RULES.STATUS_INFO[ab.status]?.name || ab.status} for ${dur}t)!`,
@@ -3793,8 +3976,21 @@
       performDuelAbility(data.spellId, true, itemUid);
       return;
     }
+    if (data.effect === 'teleport_safe_zone') {
+      openPortalModal(hero, true, 0, itemUid, 'Potion of Teleporting');
+      return;
+    }
 
-    if (data.actionType === 'bonus') hero.hasBonusAction = false; else hero.hasAction = false;
+    // Using a potion during combat counts as your turn (consumes Action)!
+    const isPotion = data.effect === 'heal' || data.effect === 'cure_poison' || String(data.effect || '').startsWith('restore_');
+    if (isPotion) {
+      hero.hasAction = false;
+      hero.hasBonusAction = false;
+    } else if (data.actionType === 'bonus') {
+      hero.hasBonusAction = false;
+    } else {
+      hero.hasAction = false;
+    }
     hero.inventory.splice(idx, 1);
 
     if (data.effect === 'damage_throw') {
@@ -3878,6 +4074,13 @@
       duelLog(`🔥 ${unit.name} takes ${dealt} stacking Dragonfire dmg! (${unit.burnStacks.length} stack${unit.burnStacks.length === 1 ? '' : 's'} left)`, 'hit');
       duelFlash(sideLabel, 'flash-hit');
     }
+    if (Array.isArray(unit.bleedStacks) && unit.bleedStacks.length > 0 && unit.hp > 0) {
+      const stackDmg = unit.bleedStacks.reduce((s, b) => s + (b.dmg || 1), 0);
+      unit.bleedStacks = unit.bleedStacks.map((b) => ({ ...b, turns: b.turns - 1 })).filter((b) => b.turns > 0);
+      const dealt = ENGINE.applyDamage(st, unit, stackDmg, sideLabel === 'monster' ? duel.hero : duel.monster);
+      duelLog(`🩸 ${unit.name} takes ${dealt} stacking Bleed dmg! (${unit.bleedStacks.length} stack${unit.bleedStacks.length === 1 ? '' : 's'} left)`, 'hit');
+      duelFlash(sideLabel, 'flash-hit');
+    }
     if (ENGINE.hasStatus(unit, 'burning') && unit.hp > 0) {
       const bSt = ENGINE.getStatus(unit, 'burning');
       const amt = bSt?.dmgPerTurn !== undefined ? bSt.dmgPerTurn : DICE.rollDice('1d4').total;
@@ -3898,6 +4101,7 @@
       duelFlash(sideLabel, 'flash-hit');
     }
     unit.statuses = (unit.statuses || []).map((s) => ((s.id === 'crippled' || s.id === 'malice' || s.id === 'rogue_dodge' || s.id === 'battle_rage' || s.id === 'silenced') ? s : { ...s, duration: s.duration - 1 })).filter((s) => s.duration > 0);
+    if (!ENGINE.hasStatus(unit, 'blocking') && (unit.shieldArmor || 0) > 0) unit.shieldArmor = 0;
     for (const k of Object.keys(unit.cooldowns || {})) {
       unit.cooldowns[k] -= 1;
       if (unit.cooldowns[k] <= 0) delete unit.cooldowns[k];
@@ -3916,6 +4120,13 @@
         if (monster.hp <= 0) break;
         const wf = hero.wolves[wi];
         if (wf.isSprite) continue;
+        if (wf.accuracy !== undefined && wf.accuracy < 100) {
+          const accRoll = DICE.randInt(1, 100);
+          if (accRoll > wf.accuracy) {
+            duelLog(`${wf.icon || '🐺'} ${wf.name}${hero.wolves.length > 1 ? ` ${wi + 1}` : ''} misses ${monster.name}! (${accRoll}/100 > ${wf.accuracy}%)`, 'miss');
+            continue;
+          }
+        }
         const wDmg = wf.dynamicBaseDmg ? ENGINE.getBaseWeaponDamage(hero) : wf.dmg;
         const dealt = ENGINE.applyDamage(st, monster, wDmg, hero);
         duelLog(`${wf.icon || '🐺'} ${wf.name}${hero.wolves.length > 1 ? ` ${wi + 1}` : ''} ${wf.isDemon ? 'strikes' : 'bites'} ${monster.name} for ${dealt} dmg!`, 'hit');
@@ -3980,8 +4191,9 @@
         duelLog(`🐺 Wolf pack absorbed ${wolfHpBefore - wolfHpAfter} dmg for ${hero.name}! (${hero.wolves.length ? `${hero.wolves.length} wolf(ves) left` : 'pack defeated'})`, 'spell');
       }
       if (res.blocked) {
+        const aLeft = ENGINE.hasStatus(hero, 'blocking') ? (hero.shieldArmor || 0) : null;
         AUDIO.spell();
-        duelLog(`🛡 ${hero.name}’s Shield Block ABSORBS ALL damage from ${monster.name}’s ${weapon.name}!`, 'spell', res.detail);
+        duelLog(`🛡 ${hero.name}’s Shield Block absorbs damage from ${monster.name}’s ${weapon.name}${aLeft !== null ? ` (${aLeft} armor left)` : ''}!`, 'spell', res.detail);
         duelFlash('hero', 'flash-heal');
       } else if (res.hit) {
         AUDIO[res.crit ? 'crit' : 'hit']();
@@ -4028,11 +4240,12 @@
     refreshAllUI();
   }
 
-  function openPortalModal(hero, fromDuel = false, manaCost = 0) {
+  function openPortalModal(hero, fromDuel = false, manaCost = 0, consumeItemUid = null, titleOverride = null) {
     const st = STATE.getState();
+    const title = titleOverride || 'Summon Portal';
     openModal(`
-      <h3>🌀 Summon Portal</h3>
-      <p style="color:var(--text-muted);">${manaCost > 0 ? `Spend <strong>${manaCost} Mana</strong> (½ max Mana) to ` : ''}${fromDuel ? 'end the fight immediately and teleport ' : 'teleport '}<strong>${escapeHtml(hero.name)}</strong> to any of the four corner Safe Zones:</p>
+      <h3>🌀 ${escapeHtml(title)}</h3>
+      <p style="color:var(--text-muted);">${manaCost > 0 ? `Spend <strong>${manaCost} Mana</strong> to ` : consumeItemUid ? `Use <strong>${escapeHtml(title)}</strong> to ` : ''}${fromDuel ? 'end the fight immediately and teleport ' : 'teleport '}<strong>${escapeHtml(hero.name)}</strong> to any of the four corner Safe Zones:</p>
       <div class="corner-grid">
         ${st.floor.safeZones.map((z) => `
           <div class="corner-card" data-portal="${z.id}" style="border-color:${z.color};">
@@ -4047,6 +4260,10 @@
     if (cancelBtn) cancelBtn.addEventListener('click', closeModal);
     $('modal-card').querySelectorAll('[data-portal]').forEach((card) => card.addEventListener('click', () => {
       if (manaCost > 0) ENGINE.spendMana(hero, manaCost);
+      if (consumeItemUid) {
+        const idx = (hero.inventory || []).findIndex((it) => it.uid === consumeItemUid);
+        if (idx >= 0) hero.inventory.splice(idx, 1);
+      }
       const z = st.floor.safeZones.find((sz) => sz.id === card.dataset.portal) || st.floor.safeZones[0];
       let spot = { x: z.spawn.x, y: z.spawn.y };
       if (ENGINE.unitAt(st, spot.x, spot.y, hero.uid)) {
@@ -4058,7 +4275,8 @@
       }
       hero.x = spot.x;
       hero.y = spot.y;
-      hero.hasAction = false;
+      if (consumeItemUid) hero.hasBonusAction = false;
+      else hero.hasAction = false;
       if (duel) {
         duel = null;
         $('duel-overlay').classList.add('hidden');
@@ -4066,9 +4284,9 @@
       closeModal();
       AUDIO.spell();
       renderer.centerOnTile(hero.x, hero.y);
-      renderer.addBurst(hero.x, hero.y, '#60a5fa', 22);
-      renderer.addFloat(hero.x, hero.y, 'PORTAL!', '#93c5fd', true);
-      STATE.addLog(`🌀 ${hero.name} summons a portal${fromDuel ? ', escapes combat,' : ''} and teleports to ${z.name}!`, 'spell');
+      renderer.addBurst(hero.x, hero.y, consumeItemUid ? '#c084fc' : '#60a5fa', 22);
+      renderer.addFloat(hero.x, hero.y, consumeItemUid ? 'TELEPORT!' : 'PORTAL!', consumeItemUid ? '#e9d5ff' : '#93c5fd', true);
+      STATE.addLog(`🌀 ${hero.name} ${consumeItemUid ? 'drinks a Potion of Teleporting' : 'summons a portal'}${fromDuel ? ', escapes combat,' : ''} and teleports to ${z.name}!`, 'spell');
       resetToMoveMode();
       refreshAllUI();
     }));
