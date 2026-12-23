@@ -72,10 +72,9 @@
       this.dpr = dpr;
       this.viewW = rect.width;
       this.viewH = rect.height;
-      // Preserve centered view when bars/drawer resize
-      if (this._didFit && prevW > 10 && prevH > 10) {
+      // Keep vertical board position locked so hiding "Roll 2d6 Move" never shifts tiles down under your finger
+      if (this._didFit && prevW > 10 && Math.abs(rect.width - prevW) > 1) {
         this.camX += (rect.width - prevW) / 2;
-        this.camY += (rect.height - prevH) / 2;
       }
       this.fitBoardIfNeeded();
     }
@@ -86,11 +85,23 @@
       const bw = state.floor.width * TILE;
       const bh = state.floor.height * TILE;
       if (force || !this._didFit) {
-        const fitX = (this.viewW - 16) / bw;
-        const fitY = (this.viewH - 16) / bh;
-        this.zoom = Math.max(0.28, Math.min(1.2, Math.min(fitX, fitY)));
-        this.camX = (this.viewW - bw * this.zoom) / 2;
-        this.camY = (this.viewH - bh * this.zoom) / 2;
+        if (!force && this.viewW <= 700) {
+          // On phones, start zoomed in to fingertip-sized tiles (~42px) centered on the active hero
+          this.zoom = 0.85;
+          const active = window.Emberfall.STATE.getActiveUnit();
+          if (active && active.x !== undefined && active.y !== undefined) {
+            this.centerOnTile(active.x, active.y);
+          } else {
+            this.camX = (this.viewW - bw * this.zoom) / 2;
+            this.camY = (this.viewH - bh * this.zoom) / 2;
+          }
+        } else {
+          const fitX = (this.viewW - 16) / bw;
+          const fitY = (this.viewH - 16) / bh;
+          this.zoom = Math.max(0.28, Math.min(1.2, Math.min(fitX, fitY)));
+          this.camX = (this.viewW - bw * this.zoom) / 2;
+          this.camY = (this.viewH - bh * this.zoom) / 2;
+        }
         this._didFit = true;
       }
     }

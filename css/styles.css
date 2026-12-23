@@ -1762,10 +1762,13 @@ button.duel-ab-item:disabled {
   .pass-banner .pb-name { font-size: 20px; }
 
   .dice-toast {
-    top: calc(108px + env(safe-area-inset-top));
-    width: min(92vw, 340px);
-    padding: 10px 14px;
-    gap: 10px;
+    top: calc(142px + env(safe-area-inset-top));
+    left: auto;
+    right: 8px;
+    transform: none;
+    width: min(260px, 68vw);
+    padding: 8px 12px;
+    gap: 8px;
   }
   .die-face { width: 42px; height: 42px; font-size: 20px; }
 
