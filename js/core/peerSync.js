@@ -3,6 +3,28 @@
 
   const PEER_PREFIX = 'emberfall-';
   const CODE_CHARS = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const PEER_OPTIONS = {
+    host: '0.peerjs.com',
+    port: 443,
+    path: '/',
+    secure: true,
+    config: {
+      iceServers: [
+        { urls: 'stun:stun.l.google.com:19302' },
+        { urls: 'stun:stun1.l.google.com:19302' },
+        { urls: 'stun:stun2.l.google.com:19302' },
+        { urls: 'stun:stun.cloudflare.com:3478' },
+      ],
+    },
+  };
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && peer && !peer.destroyed && peer.disconnected) {
+        try { peer.reconnect(); } catch {}
+      }
+    });
+  }
 
   let peer = null;
   let mode = null; // null | 'host' | 'guest'
@@ -164,7 +186,7 @@
     }
   }
 
-  function hostRoom(heroDraft) {
+  function hostRoom(heroDraft, _attempt = 0) {
     return new Promise((resolve, reject) => {
       if (!isAvailable()) {
         reject(new Error('Online library (PeerJS) did not load. Check your internet connection.'));
@@ -177,11 +199,12 @@
       matchStarted = false;
       seq = 0;
 
-      const p = new window.Peer(`${PEER_PREFIX}${code}`);
+      const p = new window.Peer(`${PEER_PREFIX}${code}`, PEER_OPTIONS);
       peer = p;
       let settled = false;
 
       p.on('open', (id) => {
+        if (peer !== p || p.destroyed) return;
         settled = true;
         lobbyPlayers = [{
           peerId: id,
@@ -194,6 +217,16 @@
         }];
         emit('lobby_update', { roomCode: code, players: lobbyPlayers.slice() });
         resolve({ roomCode: code, peerId: id });
+      });
+
+      p.on('disconnected', () => {
+        if (peer === p && !p.destroyed) {
+          setTimeout(() => {
+            if (peer === p && !p.destroyed && p.disconnected) {
+              try { p.reconnect(); } catch {}
+            }
+          }, 800);
+        }
       });
 
       p.on('connection', (conn) => {
@@ -215,6 +248,10 @@
         if (!settled) {
           settled = true;
           leaveRoom();
+          if (err?.type === 'unavailable-id' && _attempt < 3) {
+            hostRoom(heroDraft, _attempt + 1).then(resolve, reject);
+            return;
+          }
           reject(new Error(err?.message || 'Could not create online room. Try again.'));
         } else {
           emit('error', { message: err?.message || 'Network error.' });
@@ -229,7 +266,9 @@
         reject(new Error('Online library (PeerJS) did not load. Check your internet connection.'));
         return;
       }
-      const code = String(codeRaw || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
+      const rawStr = String(codeRaw || '').trim();
+      const roomParam = rawStr.match(/[?&]room=([A-Za-z0-9]{4})/i);
+      const code = (roomParam ? roomParam[1] : rawStr).toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 4);
       if (code.length !== 4) {
         reject(new Error('Enter a valid 4-character Room Code.'));
         return;
@@ -240,23 +279,38 @@
       matchStarted = false;
       seq = 0;
 
-      const p = new window.Peer();
+      const p = new window.Peer(PEER_OPTIONS);
       peer = p;
       let settled = false;
+      let timeout = null;
+      let retriedUnavailable = false;
+      let connectToHost = null;
 
-      p.on('open', () => {
-        const conn = p.connect(`${PEER_PREFIX}${code}`, { reliable: true });
+      const cleanupTimeout = () => {
+        if (timeout) { clearTimeout(timeout); timeout = null; }
+      };
+
+      const fail = (message) => {
+        cleanupTimeout();
+        if (!settled) {
+          settled = true;
+          leaveRoom();
+          reject(new Error(message));
+        }
+      };
+
+      connectToHost = () => {
+        if (peer !== p || p.destroyed || settled) return;
+        const conn = p.connect(`${PEER_PREFIX}${code}`, { reliable: true, serialization: 'json' });
         hostConn = conn;
-        const timeout = setTimeout(() => {
-          if (!settled) {
-            settled = true;
-            leaveRoom();
-            reject(new Error(`Could not find room "${code}". Check the code and make sure the host is still open.`));
-          }
-        }, 12000);
+        cleanupTimeout();
+        timeout = setTimeout(() => {
+          fail(`Connection to room "${code}" timed out. Ask the host to keep their Emberfall tab open on-screen, or toggle Wi-Fi/cellular and try again.`);
+        }, 20000);
 
         conn.on('open', () => {
-          clearTimeout(timeout);
+          cleanupTimeout();
+          if (settled) return;
           settled = true;
           sendTo(conn, { type: 'join_req', hero: heroDraft });
           resolve({ roomCode: code, peerId: p.id });
@@ -266,20 +320,36 @@
           emit('disconnected', { message: 'Disconnected from host.' });
         });
         conn.on('error', (err) => {
-          clearTimeout(timeout);
-          if (!settled) {
-            settled = true;
-            leaveRoom();
-            reject(new Error(err?.message || 'Failed to connect to room.'));
-          }
+          if (!settled) fail(err?.message || 'Failed to connect to room.');
         });
+      };
+
+      p.on('open', () => {
+        if (peer !== p || p.destroyed) return;
+        connectToHost();
+      });
+
+      p.on('disconnected', () => {
+        if (peer === p && !p.destroyed) {
+          try { p.reconnect(); } catch {}
+        }
       });
 
       p.on('error', (err) => {
         if (!settled) {
-          settled = true;
-          leaveRoom();
-          reject(new Error(err?.type === 'peer-unavailable' ? `Room "${code}" not found. Double-check the code!` : (err?.message || 'Connection failed.')));
+          if (err?.type === 'peer-unavailable') {
+            if (!retriedUnavailable && peer === p && !p.destroyed) {
+              retriedUnavailable = true;
+              cleanupTimeout();
+              setTimeout(() => {
+                if (peer === p && !p.destroyed && !settled) connectToHost();
+              }, 1200);
+              return;
+            }
+            fail(`Room "${code}" could not be found. Double-check the code and make sure the host's Emberfall tab is open and active.`);
+          } else {
+            fail(err?.message || 'Connection failed.');
+          }
         } else {
           emit('error', { message: err?.message || 'Network error.' });
         }

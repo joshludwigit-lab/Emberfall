@@ -134,6 +134,10 @@
     }[c]));
   }
 
+  function slotLabel(s) {
+    return ({ weapon: 'Weapon', armor: 'Armor', helmet: 'Helmet', boots: 'Boots', gloves: 'Gloves', amulet: 'Amulet', ring: 'Ring', shield: 'Shield', consumable: 'Item', misc: 'Loot' }[s] || String(s || 'Item').toUpperCase());
+  }
+
   function rarityColor(item) {
     return (item && RULES.RARITIES[item.rarity]?.color) || '#cbd5e1';
   }
@@ -808,7 +812,6 @@
 
   function renderItemsPopover(popEl, hero) {
     const classSlots = ENGINE.getClassGearSlots(hero.classId); // weapon + 2 armor/class slots
-    const slotLabel = (s) => ({ weapon: 'Weapon', armor: 'Armor', helmet: 'Helmet', boots: 'Boots', gloves: 'Gloves', amulet: 'Amulet', ring: 'Ring' }[s] || s.toUpperCase());
     const sb = ENGINE.getSetBonus(hero);
     const equippable = (hero.inventory || [])
       .map((it) => ({ uid: it.uid, id: it.id, data: RULES.ITEMS[it.id] }))
@@ -3203,6 +3206,7 @@
         const wasWonGame = STATE.getState().screen === 'victory';
         const wasAmbush = duel.isAmbush;
         duel = null;
+        isBusy = false;
         $('duel-overlay').classList.add('hidden');
         if (wasWonGame) { showVictoryScreen(); if (isOnline()) broadcastOnlineNow(); }
         else if (wasAmbush) {
