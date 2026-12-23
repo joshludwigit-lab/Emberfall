@@ -18,14 +18,6 @@
     },
   };
 
-  if (typeof document !== 'undefined') {
-    document.addEventListener('visibilitychange', () => {
-      if (document.visibilityState === 'visible' && peer && !peer.destroyed && peer.disconnected) {
-        try { peer.reconnect(); } catch {}
-      }
-    });
-  }
-
   let peer = null;
   let mode = null; // null | 'host' | 'guest'
   let roomCode = null;
@@ -35,7 +27,42 @@
   let localHeroUid = null;
   let seq = 0;
   let matchStarted = false;
+  let signalStatus = 'offline'; // 'offline' | 'connecting' | 'online' | 'reconnecting'
+  let wakeLock = null;
   let listeners = [];
+
+  async function requestWakeLock() {
+    try {
+      if (typeof navigator !== 'undefined' && navigator.wakeLock && !wakeLock) {
+        wakeLock = await navigator.wakeLock.request('screen');
+        wakeLock.addEventListener('release', () => { wakeLock = null; });
+      }
+    } catch {}
+  }
+
+  function releaseWakeLock() {
+    if (wakeLock) {
+      try { wakeLock.release(); } catch {}
+      wakeLock = null;
+    }
+  }
+
+  function setSignalStatus(status, detail = '') {
+    signalStatus = status;
+    emit('signal_status', { status, detail, roomCode });
+  }
+
+  if (typeof document !== 'undefined') {
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible' && peer && !peer.destroyed) {
+        if (mode === 'host') requestWakeLock();
+        if (peer.disconnected) {
+          setSignalStatus('reconnecting');
+          try { peer.reconnect(); } catch {}
+        }
+      }
+    });
+  }
 
   function emit(type, payload) {
     listeners.forEach((fn) => {
@@ -74,6 +101,7 @@
       roomCode,
       localHeroUid,
       matchStarted,
+      signalStatus,
       lobbyPlayers: lobbyPlayers.slice(),
       peerCount: isHost() ? guestConns.size + 1 : (hostConn && hostConn.open ? lobbyPlayers.length || 2 : 0),
     };
@@ -205,22 +233,29 @@
 
       p.on('open', (id) => {
         if (peer !== p || p.destroyed) return;
-        settled = true;
-        lobbyPlayers = [{
-          peerId: id,
-          heroUid: null,
-          name: String(heroDraft.name || 'Host').slice(0, 18),
-          race: heroDraft.race || 'human',
-          classId: heroDraft.classId || 'fighter',
-          color: heroDraft.color || '#f97316',
-          isHost: true,
-        }];
-        emit('lobby_update', { roomCode: code, players: lobbyPlayers.slice() });
-        resolve({ roomCode: code, peerId: id });
+        setSignalStatus('online');
+        requestWakeLock();
+        if (!settled) {
+          settled = true;
+          lobbyPlayers = [{
+            peerId: id,
+            heroUid: null,
+            name: String(heroDraft.name || 'Host').slice(0, 18),
+            race: heroDraft.race || 'human',
+            classId: heroDraft.classId || 'fighter',
+            color: heroDraft.color || '#f97316',
+            isHost: true,
+          }];
+          emit('lobby_update', { roomCode: code, players: lobbyPlayers.slice() });
+          resolve({ roomCode: code, peerId: id });
+        } else {
+          emit('lobby_update', { roomCode: code, players: lobbyPlayers.slice() });
+        }
       });
 
       p.on('disconnected', () => {
         if (peer === p && !p.destroyed) {
+          setSignalStatus('reconnecting');
           setTimeout(() => {
             if (peer === p && !p.destroyed && p.disconnected) {
               try { p.reconnect(); } catch {}
@@ -260,7 +295,7 @@
     });
   }
 
-  function joinRoom(codeRaw, heroDraft) {
+  function joinRoom(codeRaw, heroDraft, onStatus = null) {
     return new Promise((resolve, reject) => {
       if (!isAvailable()) {
         reject(new Error('Online library (PeerJS) did not load. Check your internet connection.'));
@@ -278,12 +313,15 @@
       roomCode = code;
       matchStarted = false;
       seq = 0;
+      setSignalStatus('connecting');
+      if (onStatus) onStatus(`Connecting to signaling server…`);
 
       const p = new window.Peer(PEER_OPTIONS);
       peer = p;
       let settled = false;
       let timeout = null;
-      let retriedUnavailable = false;
+      let unavailableRetries = 0;
+      const MAX_UNAVAILABLE_RETRIES = 4;
       let connectToHost = null;
 
       const cleanupTimeout = () => {
@@ -301,17 +339,19 @@
 
       connectToHost = () => {
         if (peer !== p || p.destroyed || settled) return;
+        if (onStatus) onStatus(unavailableRetries > 0 ? `Searching for room "${code}"… (retry ${unavailableRetries}/${MAX_UNAVAILABLE_RETRIES})` : `Joining room "${code}"…`);
         const conn = p.connect(`${PEER_PREFIX}${code}`, { reliable: true, serialization: 'json' });
         hostConn = conn;
         cleanupTimeout();
         timeout = setTimeout(() => {
-          fail(`Connection to room "${code}" timed out. Ask the host to keep their Emberfall tab open on-screen, or toggle Wi-Fi/cellular and try again.`);
+          fail(`Connection to room "${code}" timed out. Keep the host's Emberfall tab open on-screen, or put both phones on the same Wi-Fi and try again.`);
         }, 20000);
 
         conn.on('open', () => {
           cleanupTimeout();
           if (settled) return;
           settled = true;
+          setSignalStatus('online');
           sendTo(conn, { type: 'join_req', hero: heroDraft });
           resolve({ roomCode: code, peerId: p.id });
         });
@@ -326,11 +366,13 @@
 
       p.on('open', () => {
         if (peer !== p || p.destroyed) return;
+        setSignalStatus('online');
         connectToHost();
       });
 
       p.on('disconnected', () => {
         if (peer === p && !p.destroyed) {
+          setSignalStatus('reconnecting');
           try { p.reconnect(); } catch {}
         }
       });
@@ -338,15 +380,16 @@
       p.on('error', (err) => {
         if (!settled) {
           if (err?.type === 'peer-unavailable') {
-            if (!retriedUnavailable && peer === p && !p.destroyed) {
-              retriedUnavailable = true;
+            if (unavailableRetries < MAX_UNAVAILABLE_RETRIES && peer === p && !p.destroyed) {
+              unavailableRetries += 1;
               cleanupTimeout();
+              if (onStatus) onStatus(`Room "${code}" not visible yet — retrying (${unavailableRetries}/${MAX_UNAVAILABLE_RETRIES})…`);
               setTimeout(() => {
                 if (peer === p && !p.destroyed && !settled) connectToHost();
-              }, 1200);
+              }, 1500);
               return;
             }
-            fail(`Room "${code}" could not be found. Double-check the code and make sure the host's Emberfall tab is open and active.`);
+            fail(`Room "${code}" could not be found. Make sure the host's phone is showing "Room Live", keep its screen awake & on Emberfall, and double-check the code.`);
           } else {
             fail(err?.message || 'Connection failed.');
           }
@@ -393,6 +436,7 @@
   }
 
   function leaveRoom() {
+    releaseWakeLock();
     if (hostConn) { try { hostConn.close(); } catch {} hostConn = null; }
     for (const conn of guestConns.values()) { try { conn.close(); } catch {} }
     guestConns.clear();
@@ -403,6 +447,7 @@
     localHeroUid = null;
     matchStarted = false;
     seq = 0;
+    signalStatus = 'offline';
   }
 
   window.Emberfall.PEER = {

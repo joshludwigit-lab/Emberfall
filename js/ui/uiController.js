@@ -170,6 +170,13 @@
       PEER.on((ev, payload) => {
         if (ev === 'lobby_update') {
           if ($('online-lobby-list')) renderOnlineLobbyList(payload.roomCode, payload.players);
+        } else if (ev === 'signal_status') {
+          const badge = $('ol-signal-status');
+          if (badge) {
+            if (payload.status === 'online') { badge.textContent = '🟢 Room Live'; badge.style.color = '#4ade80'; badge.style.borderColor = 'rgba(74,222,128,0.45)'; }
+            else if (payload.status === 'reconnecting') { badge.textContent = '🟡 Reconnecting…'; badge.style.color = '#facc15'; badge.style.borderColor = 'rgba(250,204,21,0.45)'; }
+            else { badge.textContent = '🔴 Offline'; badge.style.color = '#f87171'; badge.style.borderColor = 'rgba(248,113,113,0.45)'; }
+          }
         } else if (ev === 'game_start') {
           applyingRemote = true;
           try {
@@ -2398,11 +2405,16 @@
           <span style="color:#4ade80; font-size:11px; font-weight:700;">● Ready</span>
         </div>`;
       }).join('');
+      const sig = info.signalStatus || 'online';
+      const sigTxt = sig === 'online' ? '🟢 Room Live' : sig === 'reconnecting' ? '🟡 Reconnecting…' : '🔴 Offline';
+      const sigCol = sig === 'online' ? '#4ade80' : sig === 'reconnecting' ? '#facc15' : '#f87171';
       box.innerHTML = `
         <div style="text-align:center; margin-bottom:10px;">
           <div style="font-size:11px; text-transform:uppercase; color:var(--text-muted); letter-spacing:0.12em;">Room Code</div>
           <div style="font-family:Consolas, monospace; font-size:32px; font-weight:800; letter-spacing:0.25em; color:#93c5fd;">${escapeHtml(code)}</div>
-          <button class="btn btn-sm" id="ol-copy-link" style="margin-top:4px;">📋 Copy Invite Link</button>
+          <div style="margin:4px 0 6px;"><span id="ol-signal-status" class="badge" style="color:${sigCol}; border:1px solid ${sigCol}66; font-size:11px;">${sigTxt}</span></div>
+          <div style="font-size:11px; color:var(--text-muted); margin-bottom:6px;">${info.isHost ? 'Keep this tab open on-screen while players join.' : 'Connected to room lobby.'}</div>
+          <button class="btn btn-sm" id="ol-copy-link">📋 Copy Invite Link</button>
         </div>
         <div style="font-size:11px; text-transform:uppercase; color:var(--gold); margin-bottom:4px;">Connected Players (${(players || []).length}/5)</div>
         ${rows || '<div style="font-size:12px; color:var(--text-muted);">Waiting for players…</div>'}
@@ -2416,9 +2428,27 @@
       const copyBtn = $('ol-copy-link');
       if (copyBtn) copyBtn.addEventListener('click', () => {
         const url = PEER.getInviteUrl();
-        if (navigator.clipboard) navigator.clipboard.writeText(url).catch(() => {});
-        copyBtn.textContent = '✓ Link Copied!';
-        setTimeout(() => { if (copyBtn) copyBtn.textContent = '📋 Copy Invite Link'; }, 1500);
+        const done = () => {
+          copyBtn.textContent = '✓ Link Copied!';
+          setTimeout(() => { if (copyBtn) copyBtn.textContent = '📋 Copy Invite Link'; }, 1500);
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(url).then(done).catch(() => {
+            try {
+              const ta = document.createElement('textarea');
+              ta.value = url; document.body.appendChild(ta); ta.select();
+              document.execCommand('copy'); document.body.removeChild(ta);
+            } catch {}
+            done();
+          });
+        } else {
+          try {
+            const ta = document.createElement('textarea');
+            ta.value = url; document.body.appendChild(ta); ta.select();
+            document.execCommand('copy'); document.body.removeChild(ta);
+          } catch {}
+          done();
+        }
       });
       const leaveBtn = $('ol-leave');
       if (leaveBtn) leaveBtn.addEventListener('click', () => { PEER.leaveRoom(); closeModal(); });
@@ -2512,7 +2542,9 @@
         $('ol-err').textContent = 'Connecting to room…';
         $('ol-join-btn').disabled = true;
         try {
-          const res = await PEER.joinRoom(code, readDraft());
+          const res = await PEER.joinRoom(code, readDraft(), (statusMsg) => {
+            if ($('ol-err')) $('ol-err').textContent = statusMsg;
+          });
           $('ol-setup-body').classList.add('hidden');
           $('online-lobby-list').classList.remove('hidden');
           renderOnlineLobbyList(res.roomCode, PEER.getInfo().lobbyPlayers);
