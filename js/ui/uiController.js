@@ -6,6 +6,7 @@
 
   let applyingRemote = false;
   let syncTimer = null;
+  let modalOpenedAt = 0;
   let onlineDuelSpectator = null; // { leftName, rightName } when watching someone else fight
 
   function isOnline() { return !!(PEER && PEER.isActive() && PEER.getInfo().matchStarted); }
@@ -306,6 +307,7 @@
     });
 
     $('modal-root').addEventListener('click', (e) => {
+      if (performance.now() - modalOpenedAt < 450) return; // Ignore delayed synthetic click from the tap that opened the modal
       if (e.target === $('modal-root') && !$('modal-root').dataset.locked) closeModal();
     });
 
@@ -1149,9 +1151,13 @@
         <button class="btn" id="bc-cancel">Cancel</button>
         <button class="btn btn-primary" id="bc-yes">${moveCost > 0 ? `Yes, Move & Fight!` : 'Yes, Start Fight!'}</button>
       </div>
-    `);
-    $('bc-cancel').addEventListener('click', () => closeModal());
+    `, true);
+    $('bc-cancel').addEventListener('click', () => {
+      if (performance.now() - modalOpenedAt < 250) return;
+      closeModal();
+    });
     $('bc-yes').addEventListener('click', async () => {
+      if (performance.now() - modalOpenedAt < 250) return;
       const btn = $('bc-yes');
       if (btn) btn.disabled = true;
       closeModal();
@@ -2592,6 +2598,7 @@
 
   function openModal(html, locked = false) {
     if (renderer && renderer.resetInput) renderer.resetInput();
+    modalOpenedAt = performance.now();
     $('modal-card').innerHTML = html;
     $('modal-root').dataset.locked = locked ? '1' : '';
     $('modal-root').classList.remove('hidden');
